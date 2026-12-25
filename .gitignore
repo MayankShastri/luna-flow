@@ -1,0 +1,45 @@
+# Dependencies & build artifacts
+node_modules/
+.svelte-kit/
+build/
+
+# Database & local data
+lunaflow/data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Environment & secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Local AI / editor / tool state
+graft/
+.agents/
+agent/
+.claude/
+.obsidian/
+.pi/
+.vscode/
+.ignore
+.mcp.json
+opencode.json
+skills-lock.json
+AGENTS.md
+
+# Personal notes, scratchpads & PDFs
+learning/
+Council.md
+PLAN.md
+context.md
+pi-learn-expansion-PRD.md
+repo_used.md
+*.pdf
+
+# OS files
+.DS_Store
+Thumbs.db
