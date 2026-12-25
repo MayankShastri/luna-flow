@@ -30,7 +30,7 @@
 		<div class="row">
 			<span>Theme</span>
 			<div class="seg" role="group" aria-label="Theme">
-				{#each ['dark', 'light'] as t}
+				{#each ['dark', 'midnight', 'void', 'light', 'moonlight'] as t}
 					<button class:sel={s.theme === t} aria-pressed={s.theme === t} onclick={() => save('theme', t)}>{t}</button>
 				{/each}
 			</div>

@@ -13,11 +13,37 @@
 	let drawer = $state(false);
 	let expanded = $state(false);
 	let palette = $state(false);
+	let font = $state('inter');
 
 	$effect(() => {
 		const saved = localStorage.getItem('lunarflow:sidebar');
 		if (saved === 'expanded') expanded = true;
+		const savedFont = localStorage.getItem('lunarflow:font');
+		if (savedFont) {
+			font = savedFont;
+			document.documentElement.dataset.font = savedFont;
+		}
 	});
+
+	const FONTS = [
+		{ value: 'geist', label: 'Geist', family: "'Geist', system-ui, sans-serif" },
+		{ value: 'figtree', label: 'Figtree', family: "'Figtree', system-ui, sans-serif" },
+		{ value: 'manrope', label: 'Manrope', family: "'Manrope', system-ui, sans-serif" },
+		{ value: 'outfit', label: 'Outfit', family: "'Outfit', system-ui, sans-serif" },
+		{ value: 'sora', label: 'Sora', family: "'Sora', system-ui, sans-serif" },
+		{ value: 'jakarta', label: 'Plus Jakarta Sans', family: "'Plus Jakarta Sans', system-ui, sans-serif" },
+		{ value: 'dm', label: 'DM Sans', family: "'DM Sans', system-ui, sans-serif" },
+		{ value: 'instrument', label: 'Instrument Sans', family: "'Instrument Sans', system-ui, sans-serif" },
+		{ value: 'space', label: 'Space Grotesk', family: "'Space Grotesk', system-ui, sans-serif" },
+		{ value: 'pixel', label: 'Minecraft (Pixel)', family: "'Minecraft', system-ui, sans-serif" },
+		{ value: 'inter', label: 'Inter (Default)', family: "'Inter Variable', system-ui, sans-serif" }
+	];
+
+	function setFont(/** @type {string} */ f) {
+		font = f;
+		document.documentElement.dataset.font = f;
+		localStorage.setItem('lunarflow:font', f);
+	}
 
 	function toggleSidebar() {
 		expanded = !expanded;
@@ -36,6 +62,11 @@
 	let path = $derived(page.url.pathname);
 	let current = $derived(sectionFor(path));
 	const moon = moonPhase();
+
+	function setTheme(/** @type {string} */ theme) {
+		document.documentElement.dataset.theme = theme;
+		api({ op: 'settings', args: { theme } });
+	}
 
 	async function newBoard() {
 		const { id } = await api({ op: 'addPage', args: { name: 'New board' } });
@@ -135,6 +166,30 @@
 			</div>
 			<div class="top-right">
 				<button class="ghost icon mobile-search" aria-label="Search or add" onclick={() => (palette = true)}><Search size={18} /></button>
+				<select
+					class="theme-select"
+					value={font}
+					aria-label="Font"
+					title="Font"
+					onchange={(e) => setFont(e.currentTarget.value)}
+				>
+					{#each FONTS as f (f.value)}
+						<option value={f.value} style:font-family={f.family}>{f.label}</option>
+					{/each}
+				</select>
+				<select
+					class="theme-select"
+					value={data.settings.theme}
+					aria-label="Theme"
+					title="Theme"
+					onchange={(e) => setTheme(e.currentTarget.value)}
+				>
+					<option value="dark">Dark</option>
+					<option value="midnight">Midnight</option>
+					<option value="void">Void</option>
+					<option value="light">Light</option>
+					<option value="moonlight">Moonlight</option>
+				</select>
 				<a class="user-pill" href="/settings" title="{moon.name} · Settings">
 					<img src="/logo.png" alt="" class="avatar-img" />
 					<span class="uname">{data.settings.name || 'Workspace'}</span>
@@ -149,6 +204,34 @@
 <CommandPalette bind:open={palette} pages={data.pages} />
 
 <style>
+	@font-face {
+		font-family: 'Minecraft';
+		src: url('/fonts/MinecraftRegular-Bmg3.otf') format('opentype');
+		font-weight: 400;
+		font-style: normal;
+		font-display: swap;
+	}
+	@font-face {
+		font-family: 'Minecraft';
+		src: url('/fonts/MinecraftBold-nMK1.otf') format('opentype');
+		font-weight: 700;
+		font-style: normal;
+		font-display: swap;
+	}
+	@font-face {
+		font-family: 'Minecraft';
+		src: url('/fonts/MinecraftItalic-R8Mo.otf') format('opentype');
+		font-weight: 400;
+		font-style: italic;
+		font-display: swap;
+	}
+	@font-face {
+		font-family: 'Minecraft';
+		src: url('/fonts/MinecraftBoldItalic-1y1e.otf') format('opentype');
+		font-weight: 700;
+		font-style: italic;
+		font-display: swap;
+	}
 	:global(:root) {
 		--accent-h: 224;
 		--accent-s: 62%;
@@ -192,6 +275,72 @@
 		--font-display: var(--font);
 		color-scheme: dark;
 	}
+	:global(:root[data-theme='midnight']) {
+		--accent-h: 216;
+		--accent-s: 52%;
+		--bg: #07090D;
+		--sidebar: #0A0D13;
+		--surface: #0E1219;
+		--surface-2: #161F2B;
+		--surface-3: #283242;
+		--line: rgba(60, 71, 90, 0.26);
+		--line-strong: rgba(90, 104, 130, 0.45);
+		--text: #eef2f9;
+		--muted: #828fa6;
+		--faint: #505D75;
+		--accent: #7ea0d6;
+		--accent-strong: #9cb9e8;
+		--accent-soft: rgba(29, 41, 56, 0.55);
+		--on-accent: #07090D;
+		--shadow: 0 14px 36px rgba(5, 3, 4, 0.75);
+		--heat-0: #0E1219;
+		--heat-1: #161F2B;
+		--heat-2: #283242;
+		--heat-3: #3C475A;
+		--heat-4: #7ea0d6;
+		--moon-dark: #161F2B;
+		color-scheme: dark;
+	}
+	:global(:root[data-theme='midnight'] .card) {
+		background: linear-gradient(180deg, rgba(22, 31, 43, 0.28) 0%, #0E1219 42%, rgba(12, 16, 21, 0.9) 100%);
+		border-color: rgba(60, 71, 90, 0.34);
+		box-shadow: inset 0 1px 0 rgba(156, 185, 232, 0.05), 0 12px 30px rgba(5, 3, 4, 0.7);
+	}
+	:global(:root[data-theme='midnight'] .card:hover) {
+		border-color: rgba(90, 104, 130, 0.62);
+		box-shadow: inset 0 1px 0 rgba(156, 185, 232, 0.14), 0 0 26px rgba(60, 71, 90, 0.22), 0 14px 34px rgba(5, 3, 4, 0.78);
+	}
+	:global(:root[data-theme='void']) {
+		--accent-h: 174;
+		--accent-s: 34%;
+		--bg: #151518;
+		--sidebar: #1A1A1E;
+		--surface: #1F2023;
+		--surface-2: #2B2B2B;
+		--surface-3: #3D3F42;
+		--line: rgba(178, 194, 193, 0.1);
+		--line-strong: rgba(178, 194, 193, 0.22);
+		--text: #F0F5F4;
+		--muted: #848D8D;
+		--faint: #55595B;
+		--accent: #D7EBE9;
+		--accent-strong: #B2C2C1;
+		--accent-soft: rgba(215, 235, 233, 0.14);
+		--on-accent: #151518;
+		--good: #B2C2C1;
+		--warn: #e6cfa3;
+		--bad: #dfa3aa;
+		--info: #D7EBE9;
+		--moon-lit: #D7EBE9;
+		--moon-dark: #2B2B2B;
+		--heat-0: #1F2023;
+		--heat-1: #2B2B2B;
+		--heat-2: #55595B;
+		--heat-3: #848D8D;
+		--heat-4: #D7EBE9;
+		--shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+		color-scheme: dark;
+	}
 	:global(:root[data-theme='light']) {
 		--bg: #f6f7f9;
 		--surface: #ffffff;
@@ -220,10 +369,67 @@
 		--shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 20px rgba(0, 0, 0, 0.04);
 		color-scheme: light;
 	}
+	:global(:root[data-theme='moonlight']) {
+		--accent-h: 236;
+		--accent-s: 92%;
+		--bg: #FDFDFD;
+		--sidebar: #EAEDE8;
+		--surface: #FDFDFD;
+		--surface-2: #DEE0FE;
+		--surface-3: #EAEDE8;
+		--line: rgba(150, 152, 162, 0.24);
+		--line-strong: rgba(150, 152, 162, 0.48);
+		--text: #1F1D1E;
+		--muted: #686A74;
+		--faint: #9698A2;
+		--accent: #1F1D1E;
+		--accent-strong: #000000;
+		--accent-soft: #DEE0FE;
+		--on-accent: #FDFDFD;
+		--good: #2d8a6e;
+		--warn: #b87a24;
+		--bad: #c24b5a;
+		--info: #4b7cb3;
+		--moon-lit: #fef08a;
+		--moon-dark: #BCC7D9;
+		--heat-0: #EAEDE8;
+		--heat-1: #DEE0FE;
+		--heat-2: #BCC7D9;
+		--heat-3: #9698A2;
+		--heat-4: #1F1D1E;
+		--shadow: 0 1px 2px rgba(31, 29, 30, 0.04), 0 8px 24px rgba(150, 152, 162, 0.14);
+		color-scheme: light;
+	}
+	:global(:root[data-theme='moonlight'] .card) {
+		border-color: rgba(188, 199, 217, 0.55);
+	}
 	:global(:root[data-accent='blue']) { --accent-h: 212; }
 	:global(:root[data-accent='teal']) { --accent-h: 172; --accent-s: 60%; }
 	:global(:root[data-accent='rose']) { --accent-h: 348; --accent-s: 75%; }
 	:global(:root[data-accent='amber']) { --accent-h: 32; --accent-s: 80%; }
+	:global(:root[data-font='geist']) { --font: 'Geist', system-ui, -apple-system, sans-serif; --font-display: var(--font); }
+	:global(:root[data-font='figtree']) { --font: 'Figtree', system-ui, -apple-system, sans-serif; --font-display: var(--font); }
+	:global(:root[data-font='manrope']) { --font: 'Manrope', system-ui, -apple-system, sans-serif; --font-display: var(--font); }
+	:global(:root[data-font='outfit']) { --font: 'Outfit', system-ui, -apple-system, sans-serif; --font-display: var(--font); }
+	:global(:root[data-font='sora']) { --font: 'Sora', system-ui, -apple-system, sans-serif; --font-display: var(--font); }
+	:global(:root[data-font='jakarta']) { --font: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif; --font-display: var(--font); }
+	:global(:root[data-font='dm']) { --font: 'DM Sans', system-ui, -apple-system, sans-serif; --font-display: var(--font); }
+	:global(:root[data-font='instrument']) { --font: 'Instrument Sans', system-ui, -apple-system, sans-serif; --font-display: var(--font); }
+	:global(:root[data-font='space']) { --font: 'Space Grotesk', system-ui, -apple-system, sans-serif; --font-display: var(--font); }
+	:global(:root[data-font='pixel']) {
+		--font: 'Minecraft', system-ui, sans-serif;
+		--font-display: var(--font);
+		--fs-xs: 0.72rem;
+		--fs-sm: 0.80rem;
+		--fs-base: 0.88rem;
+		--fs-lg: 0.98rem;
+		--fs-xl: 1.24rem;
+		--fs-2xl: 1.72rem;
+		--fs-3xl: 2.2rem;
+	}
+	:global(:root[data-font='pixel'] body) {
+		font-size: var(--fs-base);
+	}
 
 	:global(*), :global(:root) {
 		--tint: hsl(var(--hue) 72% 64%);
@@ -474,6 +680,23 @@
 	.crumb { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-sm); font-weight: 550; }
 	.top-right { display: flex; align-items: center; gap: 10px; }
 	.mobile-search { display: none; }
+	.theme-select {
+		height: 34px;
+		min-height: 0;
+		padding: 0 11px;
+		border-radius: 999px;
+		background: var(--surface);
+		border: 1px solid var(--line);
+		color: var(--muted);
+		font-family: 'Inter Variable', system-ui, -apple-system, sans-serif;
+		font-size: 0.75rem;
+		font-weight: 550;
+		cursor: pointer;
+	}
+	.theme-select option {
+		font-size: 0.78rem;
+	}
+	.theme-select:hover { border-color: var(--line-strong); color: var(--text); }
 	.user-pill {
 		display: inline-flex;
 		align-items: center;
