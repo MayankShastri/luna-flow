@@ -94,31 +94,79 @@
 
 	/** @param {string} day */
 	function placed(day) {
-		const raw = lanes(
-			timed
-				.filter((i) => i.day === day)
-				.map((i) => ({ ...i, start: /** @type {string} */ (i.start), end: i.end ?? addMin(/** @type {string} */ (i.start), 60) }))
-		);
-		return raw.map((b) => {
-			const top = ((mins(b.start) - from * 60) / 60) * HOUR;
-			const h = Math.max(((mins(b.end) - mins(b.start)) / 60) * HOUR - 3, 22);
-			const sameStart = raw.some((o) => o !== b && o.start === b.start && mins(o.end) > mins(b.start));
-			let leftExpr = `calc(${(b.lane / b.lanes) * 100}% + 3px)`;
-			let widthExpr = `calc(${100 / b.lanes}% - 6px)`;
-			let z = 1 + b.lane;
-			// Notion-style cascade when overlapping events start at different times
-			if (b.lanes > 1 && !sameStart && b.lane > 0) {
-				const indent = Math.min(58, b.lane * 26);
-				leftExpr = `calc(${indent}% + 3px)`;
-				widthExpr = `calc(${100 - indent}% - 6px)`;
+		const dayItems = timed
+			.filter((i) => i.day === day)
+			.map((i) => ({
+				...i,
+				start: /** @type {string} */ (i.start),
+				end: i.end ?? addMin(/** @type {string} */ (i.start), 60)
+			}))
+			.sort((a, b) => a.start.localeCompare(b.start) || b.end.localeCompare(a.end));
+
+		// Group into overlapping clusters, then cascade by start-time waves
+		/** @type {any[][]} */
+		const clusters = [];
+		let cur = [];
+		let clusterEnd = '';
+		for (const it of dayItems) {
+			if (cur.length && it.start >= clusterEnd) {
+				clusters.push(cur);
+				cur = [];
 			}
-			if (activeKey && b.key === activeKey) {
-				leftExpr = '3px';
-				widthExpr = 'calc(100% - 6px)';
-				z = 12;
+			cur.push(it);
+			if (it.end > clusterEnd) clusterEnd = it.end;
+		}
+		if (cur.length) clusters.push(cur);
+
+		/** @type {any[]} */
+		const placedItems = [];
+		for (const cluster of clusters) {
+			/** @type {any[][]} */
+			const waves = [];
+			for (const it of cluster) {
+				const last = waves[waves.length - 1];
+				if (last && last[0].start === it.start) last.push(it);
+				else waves.push([it]);
 			}
-			return { b, style: `top:${top + 1}px;height:${h}px;left:${leftExpr};width:${widthExpr};z-index:${z}`, short: h < 44 };
-		});
+
+			/** @type {{ endMin: number, startMin: number, left: number }[]} */
+			let active = [];
+			waves.forEach((wave, wi) => {
+				const wStart = mins(wave[0].start);
+				active = active.filter((a) => a.endMin > wStart);
+				let baseLeft = 0;
+				if (active.length) {
+					const topActive = active[active.length - 1];
+					const gap = wStart - topActive.startMin;
+					const step = gap < 45 && active.length === 1 ? 32 : 7;
+					baseLeft = Math.min(48, topActive.left + step);
+				}
+				const avail = 100 - baseLeft;
+				const m = wave.length;
+				const slotW = avail / m;
+				wave.forEach((b, i) => {
+					const leftPct = baseLeft + i * slotW;
+					const widthPct = i === m - 1 ? 100 - leftPct : slotW;
+					const top = ((mins(b.start) - from * 60) / 60) * HOUR;
+					const h = Math.max(((mins(b.end) - mins(b.start)) / 60) * HOUR - 3, 22);
+					let leftExpr = `calc(${leftPct}% + 3px)`;
+					let widthExpr = `calc(${widthPct}% - 6px)`;
+					let z = 1 + wi;
+					if (activeKey && b.key === activeKey) {
+						leftExpr = '3px';
+						widthExpr = 'calc(100% - 6px)';
+						z = 12;
+					}
+					placedItems.push({
+						b: { ...b, lane: i, lanes: m },
+						style: `top:${top + 1}px;height:${h}px;left:${leftExpr};width:${widthExpr};z-index:${z}`,
+						short: h < 44
+					});
+					active.push({ startMin: wStart, endMin: mins(b.end), left: leftPct });
+				});
+			});
+		}
+		return placedItems;
 	}
 	/** @param {string} t @param {number} n */
 	const addMin = (t, n) => {
@@ -455,7 +503,7 @@
 							{b.name}
 							{#if b.attended === 1}<Check size={12} strokeWidth={3} class="ok" />{:else if b.attended === 0}<X size={12} strokeWidth={3} class="no" />{/if}
 						</span>
-						{#if b.lanes === 1}<span class="bt">{b.start}–{b.end}</span>{/if}
+						{#if !short}<span class="bt">{b.start}–{b.end}</span>{/if}
 					</button>
 				{/each}
 				{#if d === today && nowMin >= from * 60 && nowMin <= to * 60}
@@ -538,7 +586,7 @@
 		border: 0;
 		font-size: var(--fs-xs);
 		font-weight: 600;
-		background: hsl(var(--h) 62% 58% / 0.22);
+		background: hsl(var(--h) 58% 76% / 0.22);
 		color: var(--text);
 		text-align: left;
 		min-width: 0;
@@ -594,26 +642,26 @@
 		padding: 5px 7px;
 		min-height: 0;
 		border: 1px solid var(--bg);
-		border-left: 3px solid hsl(var(--h) 62% 58%);
+		border-left: 3px solid hsl(var(--h) 58% 76%);
 		border-radius: 6px;
-		background: color-mix(in srgb, hsl(var(--h) 62% 58%) 22%, var(--surface));
+		background: color-mix(in srgb, hsl(var(--h) 58% 76%) 22%, var(--surface));
 		color: var(--text);
 		text-align: left;
 		overflow: hidden;
 		transition: background 0.15s, left 0.15s, width 0.15s;
 	}
-	.blk:hover { background: color-mix(in srgb, hsl(var(--h) 62% 58%) 34%, var(--surface)); }
+	.blk:hover { background: color-mix(in srgb, hsl(var(--h) 58% 76%) 32%, var(--surface)); }
 	.blk.selected, .blk.active {
-		background: hsl(var(--h) 68% 52%);
-		color: #ffffff;
-		border-color: hsl(var(--h) 68% 62%);
+		background: hsl(var(--h) 52% 66%);
+		color: #0d1018;
+		border-color: hsl(var(--h) 62% 78%);
 		box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 	}
-	.blk.selected .bt, .blk.active .bt { color: rgba(255, 255, 255, 0.85); }
+	.blk.selected .bt, .blk.active .bt { color: rgba(13, 16, 24, 0.78); }
 	.blk.event {
-		background: repeating-linear-gradient(135deg, hsl(var(--h) 62% 58% / 0.2) 0 8px, hsl(var(--h) 62% 58% / 0.12) 8px 16px);
+		background: repeating-linear-gradient(135deg, color-mix(in srgb, hsl(var(--h) 58% 76%) 22%, var(--surface)) 0 8px, color-mix(in srgb, hsl(var(--h) 58% 76%) 12%, var(--surface)) 8px 16px);
 	}
-	.blk.past { opacity: 0.55; }
+	.blk.past { opacity: 0.72; }
 	.blk.dragging { opacity: 0.3; pointer-events: none; }
 	.blk.short { flex-direction: row; align-items: center; gap: 6px; padding-block: 2px; }
 	.bn { display: flex; align-items: center; gap: 4px; max-width: 100%; font-size: var(--fs-sm); font-weight: 650; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

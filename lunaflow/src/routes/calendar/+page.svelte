@@ -67,10 +67,13 @@
 	/** Everything between two days (inclusive) as calendar items. @param {string} from @param {string} to @returns {Item[]} */
 	function itemsIn(from, to) {
 		return [
-			...occurrences(data.classes, from, to).map((o) => ({
-				key: `c${o.class_id}|${o.day}`, kind: /** @type {const} */ ('class'), name: o.name, day: o.day, start: o.start, end: o.end,
-				attended: marked.get(`${o.class_id}|${o.day}`) ?? null, class_id: o.class_id, widget_id: byId.get(o.class_id)?.widget_id, color: byId.get(o.class_id)?.color ?? null, repeat: byId.get(o.class_id)?.repeat ?? 'weekly'
-			})),
+			...occurrences(data.classes, from, to).map((o) => {
+				const cls = byId.get(o.class_id);
+				return {
+					key: `c${o.class_id}|${o.day}`, kind: /** @type {const} */ ('class'), class_kind: cls?.kind ?? 'lecture', name: o.name, day: o.day, start: o.start, end: o.end,
+					attended: marked.get(`${o.class_id}|${o.day}`) ?? null, class_id: o.class_id, widget_id: cls?.widget_id, color: cls?.color ?? null, repeat: cls?.repeat ?? 'weekly'
+				};
+			}),
 			...data.events.flatMap((/** @type {any} */ e) => expandEvent(e, from, to)),
 			...data.deadlines
 				.filter((/** @type {any} */ d) => d.day >= from && d.day <= to)
@@ -119,7 +122,7 @@
 	let pickedWeekDay = $state('');
 	let customDate = $state('');
 	let attDate = $derived(customDate || pickedWeekDay || data.today);
-	let dayLectures = $derived(itemsIn(attDate, attDate).filter((i) => i.kind === 'class'));
+	let dayLectures = $derived(itemsIn(attDate, attDate).filter((i) => i.kind === 'class' && /** @type {any} */ (i).class_kind !== 'other'));
 	const fmtDMY = (/** @type {string} */ ymd) => {
 		const [y, m, d] = ymd.split('-');
 		return `${d}/${m}/${y}`;
@@ -129,18 +132,25 @@
 
 	// Attendance per subject name (across timetables)
 	let stats = $derived.by(() => {
-		/** @type {Map<string, {name:string, attended:number, held:number}>} */
+		/** @type {Map<string, {name:string, kind:'lecture'|'lab', widget_id:number, attended:number, held:number}>} */
 		const m = new Map();
-		for (const c of data.classes) if (!m.has(c.name)) m.set(c.name, { name: c.name, attended: 0, held: 0 });
+		for (const c of data.classes) {
+			const k = c.kind ?? 'lecture';
+			if (k === 'other') continue;
+			if (!m.has(c.name)) m.set(c.name, { name: c.name, kind: k, widget_id: c.widget_id, attended: 0, held: 0 });
+		}
 		for (const k of data.marks) {
 			const st = m.get(byId.get(k.class_id)?.name);
 			if (st) (st.held++, (st.attended += k.attended));
 		}
 		return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
 	});
-	const isLab = (/** @type {string} */ name) => /\blab\b/i.test(name);
-	let lectureStats = $derived(stats.filter((x) => !isLab(x.name)));
-	let labStats = $derived(stats.filter((x) => isLab(x.name)));
+	let lectureStats = $derived(stats.filter((x) => x.kind === 'lecture'));
+	let labStats = $derived(stats.filter((x) => x.kind === 'lab'));
+	/** @param {{ name: string, widget_id: number }} x @param {'lecture'|'lab'|'other'} kind */
+	function setSubjectKind(x, kind) {
+		return api({ id: x.widget_id, op: 'setSubjectKind', args: { name: x.name, kind } });
+	}
 	let overall = $derived.by(() => {
 		const a = stats.reduce((n, x) => n + x.attended, 0), h = stats.reduce((n, x) => n + x.held, 0);
 		return h ? Math.round((100 * a) / h) : null;
@@ -158,7 +168,7 @@
 	// Ended classes to mark: today's (any state) + unmarked from the last week
 	let toMark = $derived(
 		itemsIn(addDays(data.today, -7), data.today)
-			.filter((i) => i.kind === 'class' && ended(i) && (i.day === data.today || i.attended == null))
+			.filter((i) => i.kind === 'class' && /** @type {any} */ (i).class_kind !== 'other' && ended(i) && (i.day === data.today || i.attended == null))
 			.reverse()
 	);
 
@@ -183,9 +193,10 @@
 		placePop(pos);
 		menuOpen = false;
 		if (it.kind === 'class') {
-			const orig = { title: it.name, day: it.day, start: it.start ?? '09:00', end: it.end ?? '10:00', allDay: false, repeat: /** @type {any} */ (it).repeat ?? 'weekly', description: '', reminder: '', color: /** @type {any} */ (it).color ?? null };
+			const ck = /** @type {'lecture'|'lab'|'other'} */ (byId.get(it.class_id)?.kind ?? 'lecture');
+			const orig = { type: ck, title: it.name, day: it.day, start: it.start ?? '09:00', end: it.end ?? '10:00', allDay: false, repeat: /** @type {any} */ (it).repeat ?? 'weekly', description: '', reminder: '', color: /** @type {any} */ (it).color ?? null };
 			editTarget = { kind: 'class', id: /** @type {number} */ (it.class_id), widget_id: /** @type {number} */ (it.widget_id), day: it.day, key: it.key, attended: it.attended ?? null, orig };
-			evKind = 'class';
+			evType = ck;
 			evTitle = orig.title;
 			evDay = orig.day;
 			evStart = orig.start;
@@ -197,9 +208,9 @@
 			evColor = orig.color;
 		} else {
 			const ev = /** @type {any} */ (it);
-			const orig = { title: ev.name, day: ev.day, start: ev.start ?? '09:00', end: ev.end ?? '10:00', allDay: !ev.start, repeat: ev.repeat ?? 'none', description: ev.description ?? '', reminder: ev.reminder_mins == null ? '' : String(ev.reminder_mins), color: ev.color ?? null };
+			const orig = { type: /** @type {'event'} */ ('event'), title: ev.name, day: ev.day, start: ev.start ?? '09:00', end: ev.end ?? '10:00', allDay: !ev.start, repeat: ev.repeat ?? 'none', description: ev.description ?? '', reminder: ev.reminder_mins == null ? '' : String(ev.reminder_mins), color: ev.color ?? null };
 			editTarget = { kind: 'event', id: ev.id, widget_id: ev.widget_id, day: ev.day, key: it.key, orig };
-			evKind = 'event';
+			evType = 'event';
 			evTitle = orig.title;
 			evDay = orig.day;
 			evStart = orig.start;
@@ -282,17 +293,23 @@
 	}
 
 	const COLOR_SWATCHES = [
-		{ h: 212, label: 'Blue' },
-		{ h: 172, label: 'Teal' },
-		{ h: 142, label: 'Green' },
-		{ h: 38, label: 'Amber' },
-		{ h: 348, label: 'Red' },
-		{ h: 270, label: 'Purple' },
-		{ h: 320, label: 'Pink' },
-		{ h: 24, label: 'Orange' }
+		{ h: 215, label: 'Moonlight' },
+		{ h: 232, label: 'Indigo' },
+		{ h: 255, label: 'Lavender' },
+		{ h: 195, label: 'Mist' },
+		{ h: 174, label: 'Seafoam' },
+		{ h: 156, label: 'Sage' },
+		{ h: 282, label: 'Plum' },
+		{ h: 340, label: 'Rose' },
+		{ h: 16, label: 'Peach' },
+		{ h: 38, label: 'Harvest' }
 	];
 
-	let evKind = $state(/** @type {'event' | 'class'} */ ('event'));
+	/** @typedef {'event' | 'lecture' | 'lab' | 'other'} ItemType */
+	const isClassType = (/** @type {ItemType} */ t) => t !== 'event';
+	const typeLabel = (/** @type {ItemType} */ t) => ({ event: 'Event', lecture: 'Lecture', lab: 'Lab', other: 'Break / Other' }[t] ?? 'Event');
+
+	let evType = $state(/** @type {ItemType} */ ('event'));
 	let evTitle = $state('');
 	let evDay = $state('');
 	let evStart = $state('09:00');
@@ -323,7 +340,7 @@
 		placePop(sel);
 		editTarget = null;
 		menuOpen = false;
-		evKind = 'event';
+		evType = 'event';
 		evTitle = '';
 		evDay = sel.day;
 		evStart = sel.start;
@@ -339,7 +356,7 @@
 	function pasteClipboard() {
 		if (!clipboard.length) return;
 		const c = clipboard[0];
-		evKind = c.kind;
+		evType = c.class_kind ?? (c.kind === 'class' ? 'lecture' : 'event');
 		evTitle = c.title;
 		if (c.start) evStart = c.start;
 		if (c.end) evEnd = c.end;
@@ -355,16 +372,17 @@
 		if (!o) return [];
 		/** @type {{ label: string, oldVal: string, newVal: string }[]} */
 		const diffs = [];
+		if (evType !== o.type) diffs.push({ label: 'Type', oldVal: typeLabel(o.type), newVal: typeLabel(evType) });
 		const t = evTitle.trim();
 		if (t !== o.title) diffs.push({ label: 'Title', oldVal: o.title, newVal: t });
 		if (evDay !== o.day) diffs.push({ label: 'Date', oldVal: fmtDMY(o.day), newVal: fmtDMY(evDay) });
 		const oldTime = o.allDay ? 'All day' : `${o.start}–${o.end}`;
-		const newTime = evAllDay ? 'All day' : `${evStart}–${evEnd}`;
+		const newTime = (evType === 'event' && evAllDay) ? 'All day' : `${evStart}–${evEnd}`;
 		if (newTime !== oldTime) diffs.push({ label: 'Time', oldVal: oldTime, newVal: newTime });
 		if (evRepeat !== o.repeat) diffs.push({ label: 'Repeat', oldVal: o.repeat, newVal: evRepeat });
 		if (evColor !== o.color) diffs.push({ label: 'Color', oldVal: colorLabel(o.color), newVal: colorLabel(evColor) });
-		if (editTarget?.kind === 'event' && evDesc.trim() !== o.description) diffs.push({ label: 'Description', oldVal: o.description || '—', newVal: evDesc.trim() || '—' });
-		if (editTarget?.kind === 'event' && evReminder !== o.reminder) diffs.push({ label: 'Reminder', oldVal: o.reminder ? `${o.reminder} min` : 'None', newVal: evReminder ? `${evReminder} min` : 'None' });
+		if (evType === 'event' && editTarget?.kind === 'event' && evDesc.trim() !== o.description) diffs.push({ label: 'Description', oldVal: o.description || '—', newVal: evDesc.trim() || '—' });
+		if (evType === 'event' && editTarget?.kind === 'event' && evReminder !== o.reminder) diffs.push({ label: 'Reminder', oldVal: o.reminder ? `${o.reminder} min` : 'None', newVal: evReminder ? `${evReminder} min` : 'None' });
 		return diffs;
 	}
 
@@ -373,6 +391,9 @@
 		const widgetId = editTarget?.widget_id ?? data.tables[0]?.id;
 		if (!widgetId || !evTitle.trim() || !evDay) return;
 
+		const targetIsClass = isClassType(evType);
+		const wd = new Date(evDay + 'T12:00:00').getDay();
+
 		if (editTarget) {
 			const diffs = buildPopoverDiffs();
 			if (!diffs.length) {
@@ -380,12 +401,26 @@
 				editTarget = null;
 				return;
 			}
+			const typeChanged = (editTarget.kind === 'class') !== targetIsClass;
 			const repeating = isRepeating({ kind: editTarget.kind, id: editTarget.id, class_id: editTarget.id, repeat: editTarget.orig?.repeat });
 			if (repeating) {
 				const target = editTarget;
+				const convData = {
+					title: evTitle.trim(),
+					day: evDay,
+					weekday: wd,
+					start: evStart,
+					end: evEnd,
+					allDay: targetIsClass ? false : evAllDay,
+					description: evDesc.trim(),
+					repeat: evRepeat,
+					reminder_mins: evReminder === '' ? null : Number(evReminder),
+					color: evColor,
+					class_kind: targetIsClass ? evType : undefined
+				};
 				const changes =
 					target.kind === 'class'
-						? { name: evTitle.trim(), day: evDay, weekday: new Date(evDay + 'T12:00:00').getDay(), start: evStart, end: evEnd, color: evColor, repeat: evRepeat }
+						? { name: evTitle.trim(), day: evDay, weekday: wd, start: evStart, end: evEnd, color: evColor, repeat: evRepeat, class_kind: evType }
 						: { title: evTitle.trim(), day: evDay, time: evAllDay ? null : evStart, end_time: evAllDay ? null : evEnd, description: evDesc.trim(), repeat: evRepeat, reminder_mins: evReminder === '' ? null : Number(evReminder), color: evColor };
 				repeatScope = 'this';
 				repeatPrompt = {
@@ -394,7 +429,11 @@
 					fromPopover: true,
 					diffs,
 					apply: async (scope) => {
-						await api({ id: widgetId, op: 'editRepeat', args: { kind: target.kind, id: target.id, occDay: target.day, scope, changes } });
+						if (typeChanged) {
+							await api({ id: widgetId, op: 'convertItem', args: { fromKind: target.kind, id: target.id, occDay: target.day, scope, data: convData } });
+						} else {
+							await api({ id: widgetId, op: 'editRepeat', args: { kind: target.kind, id: target.id, occDay: target.day, scope, changes } });
+						}
 						createOpen = false;
 						editTarget = null;
 					}
@@ -405,8 +444,31 @@
 
 		evSaving = true;
 		try {
-			if (editTarget?.kind === 'class' || (!editTarget && evKind === 'class')) {
-				const wd = new Date(evDay + 'T12:00:00').getDay();
+			if (editTarget && (editTarget.kind === 'class') !== targetIsClass) {
+				await api({
+					id: widgetId,
+					op: 'convertItem',
+					args: {
+						fromKind: editTarget.kind,
+						id: editTarget.id,
+						occDay: editTarget.day,
+						scope: 'all',
+						data: {
+							title: evTitle.trim(),
+							day: evDay,
+							weekday: wd,
+							start: evStart,
+							end: evEnd,
+							allDay: targetIsClass ? false : evAllDay,
+							description: evDesc.trim(),
+							repeat: evRepeat,
+							reminder_mins: evReminder === '' ? null : Number(evReminder),
+							color: evColor,
+							class_kind: targetIsClass ? evType : undefined
+						}
+					}
+				});
+			} else if (targetIsClass) {
 				await api({
 					id: widgetId,
 					op: editTarget ? 'updateClass' : 'addClass',
@@ -418,7 +480,8 @@
 						end: evEnd,
 						color: evColor,
 						repeat: evRepeat,
-						...(!editTarget && { from_date: evDay })
+						kind: evType,
+						...(!editTarget && { from_date: evDay, ...(evRepeat === 'none' && { to_date: evDay }) })
 					}
 				});
 			} else {
@@ -449,12 +512,13 @@
 		if (!editTarget) return;
 		clipboard = [{
 			kind: editTarget.kind,
+			class_kind: isClassType(evType) ? evType : undefined,
 			title: evTitle.trim(),
 			day: evDay,
 			start: evAllDay ? null : evStart,
 			end: evAllDay ? null : evEnd,
 			allDay: evAllDay,
-			repeat: evRepeat,
+			repeat: 'none',
 			description: evDesc,
 			reminder: evReminder,
 			color: evColor
@@ -473,7 +537,7 @@
 		try {
 			if (editTarget.kind === 'class') {
 				const wd = new Date(evDay + 'T12:00:00').getDay();
-				await api({ id: editTarget.widget_id, op: 'addClass', args: { name: evTitle.trim(), weekday: wd, start: evStart, end: evEnd, from_date: evDay, color: evColor } });
+				await api({ id: editTarget.widget_id, op: 'addClass', args: { name: evTitle.trim(), weekday: wd, start: evStart, end: evEnd, from_date: evDay, to_date: evDay, repeat: 'none', kind: isClassType(evType) ? evType : 'lecture', color: evColor } });
 			} else {
 				await api({
 					id: editTarget.widget_id,
@@ -484,7 +548,7 @@
 						time: evAllDay ? null : evStart,
 						end_time: evAllDay ? null : evEnd,
 						description: evDesc.trim(),
-						repeat: evRepeat,
+						repeat: 'none',
 						reminder_mins: evReminder === '' ? null : Number(evReminder),
 						color: evColor
 					}
@@ -556,12 +620,13 @@
 		const isClass = it.kind === 'class';
 		return {
 			kind: it.kind,
+			class_kind: isClass ? (it.class_kind ?? byId.get(it.class_id)?.kind ?? 'lecture') : undefined,
 			title: it.name,
 			day: it.day,
 			start: it.start ?? null,
 			end: it.end ?? null,
 			allDay: !it.start,
-			repeat: isClass ? 'weekly' : (it.repeat ?? 'none'),
+			repeat: 'none',
 			description: isClass ? '' : (it.description ?? ''),
 			reminder: isClass || it.reminder_mins == null ? '' : String(it.reminder_mins),
 			color: it.color ?? null
@@ -583,7 +648,7 @@
 	function duplicateOp(it) {
 		if (it.kind === 'class') {
 			const wd = new Date(it.day + 'T12:00:00').getDay();
-			return { id: it.widget_id, op: 'addClass', args: { name: it.name, weekday: wd, start: it.start, end: it.end, from_date: it.day, color: it.color ?? null } };
+			return { id: it.widget_id, op: 'addClass', args: { name: it.name, weekday: wd, start: it.start, end: it.end, from_date: it.day, to_date: it.day, repeat: 'none', kind: it.class_kind ?? byId.get(it.class_id)?.kind ?? 'lecture', color: it.color ?? null } };
 		}
 		return {
 			id: it.widget_id,
@@ -594,7 +659,7 @@
 				time: it.start || null,
 				end_time: it.end || null,
 				description: it.description || '',
-				repeat: it.repeat || 'none',
+				repeat: 'none',
 				reminder_mins: it.reminder_mins ?? null,
 				color: it.color ?? null
 			}
@@ -781,7 +846,7 @@
 			}
 			if (c.kind === 'class') {
 				const wd = new Date(destDay + 'T12:00:00').getDay();
-				ops.push({ id: widgetId, op: 'addClass', args: { name: c.title, weekday: wd, start: start ?? '09:00', end: end ?? '10:00', from_date: destDay, color: c.color } });
+				ops.push({ id: widgetId, op: 'addClass', args: { name: c.title, weekday: wd, start: start ?? '09:00', end: end ?? '10:00', from_date: destDay, to_date: destDay, repeat: 'none', kind: c.class_kind ?? 'lecture', color: c.color } });
 			} else {
 				ops.push({
 					id: widgetId,
@@ -792,7 +857,7 @@
 						time: start,
 						end_time: end,
 						description: c.description,
-						repeat: c.repeat,
+						repeat: 'none',
 						reminder_mins: c.reminder === '' ? null : Number(c.reminder),
 						color: c.color
 					}
@@ -1051,6 +1116,11 @@
 									<div class="mrow">
 										<span class="sw"></span>
 										<span class="un">{x.name}</span>
+										<select class="sum-kind" value={x.kind} aria-label="Category for {x.name}" onchange={(e) => setSubjectKind(x, /** @type {'lecture'|'lab'|'other'} */ (e.currentTarget.value))}>
+											<option value="lecture">Lecture</option>
+											<option value="lab">Lab</option>
+											<option value="other">Hide</option>
+										</select>
 										<span class="frac">{x.attended}/{x.held}</span>
 										<b class="p">{p == null ? '–' : `${p}%`}</b>
 									</div>
@@ -1074,6 +1144,11 @@
 									<div class="mrow">
 										<span class="sw"></span>
 										<span class="un">{x.name}</span>
+										<select class="sum-kind" value={x.kind} aria-label="Category for {x.name}" onchange={(e) => setSubjectKind(x, /** @type {'lecture'|'lab'|'other'} */ (e.currentTarget.value))}>
+											<option value="lecture">Lecture</option>
+											<option value="lab">Lab</option>
+											<option value="other">Hide</option>
+										</select>
 										<span class="frac">{x.attended}/{x.held}</span>
 										<b class="p">{p == null ? '–' : `${p}%`}</b>
 									</div>
@@ -1160,14 +1235,19 @@
 	<div class="create-pop" style:left="{popX}px" style:top="{popY}px" role="dialog" aria-label={editTarget ? 'Edit item' : 'Create event'}>
 		<form onsubmit={saveEvent}>
 			<div class="cd-head">
-				{#if editTarget}
-					<span class="cd-badge">{editTarget.kind === 'class' ? 'Class' : 'Event'}</span>
-				{:else}
-					<select class="cd-kind" bind:value={evKind} aria-label="Type">
-						<option value="event">Event</option>
-						<option value="class">Class (weekly)</option>
-					</select>
-				{/if}
+				<select
+					class="cd-kind"
+					bind:value={evType}
+					aria-label="Type"
+					onchange={() => {
+						if (isClassType(evType)) evAllDay = false;
+					}}
+				>
+					<option value="event">Event</option>
+					<option value="lecture">Lecture</option>
+					<option value="lab">Lab</option>
+					<option value="other">Break / Other</option>
+				</select>
 
 				<div class="cd-head-actions">
 					{#if !editTarget && clipboard.length}
@@ -1198,12 +1278,12 @@
 				</div>
 			</div>
 
-			<input class="cd-title" bind:value={evTitle} placeholder={evKind === 'class' ? 'Class name…' : 'Event title…'} required />
+			<input class="cd-title" bind:value={evTitle} placeholder={isClassType(evType) ? 'Subject / class name…' : 'Event title…'} required />
 
 			<div class="cd-row">
 				<Clock size={14} />
 				<div class="cd-time">
-					{#if !evAllDay || evKind === 'class'}
+					{#if !evAllDay || isClassType(evType)}
 						<div class="cd-times">
 							<input type="time" bind:value={evStart} aria-label="Start time" required />
 							<span class="faint">→</span>
@@ -1212,7 +1292,7 @@
 					{/if}
 					<div class="cd-date-row">
 						<input type="date" bind:value={evDay} aria-label="Date" required />
-						{#if evKind === 'event'}
+						{#if evType === 'event'}
 							<label class="allday-chk"><input type="checkbox" bind:checked={evAllDay} /> All-day</label>
 						{/if}
 					</div>
@@ -1232,7 +1312,7 @@
 				</select>
 			</label>
 
-			{#if evKind === 'event'}
+			{#if evType === 'event'}
 				<label class="cd-field top">
 					<AlignLeft size={14} />
 					<textarea bind:value={evDesc} rows="2" placeholder="Description…"></textarea>
@@ -1250,7 +1330,7 @@
 						<option value="60">1 hour before</option>
 					</select>
 				</label>
-			{:else if editTarget?.kind === 'class' && editTarget.day <= data.today}
+			{:else if editTarget?.kind === 'class' && evType !== 'other' && editTarget.day <= data.today}
 				<div class="cd-field">
 					<UserCheck size={14} />
 					<span class="cd-note">Attendance</span>
@@ -1452,7 +1532,7 @@
 	/* side column */
 	.gl { margin: 0 0 6px; font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 	ul { list-style: none; margin: 0; padding: 0; }
-	.sw { width: 10px; height: 10px; border-radius: 3px; background: hsl(var(--h) 62% 58%); flex: none; }
+	.sw { width: 10px; height: 10px; border-radius: 3px; background: hsl(var(--h) 58% 76%); flex: none; }
 	.un { flex: 1; min-width: 0; display: grid; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.tag { font-size: 0.7rem; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--surface-3); color: var(--muted); white-space: nowrap; }
 	.tag.live { background: var(--tint-soft); color: var(--tint); }
@@ -1486,10 +1566,12 @@
 	}
 	@media (max-width: 600px) { .meters { grid-template-columns: minmax(0, 1fr); } }
 	.mrow { display: flex; align-items: center; gap: 10px; }
+	.sum-kind { font-size: 11px; padding: 2px 6px; min-height: 22px; border-radius: 5px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }
+	.sum-kind:hover { color: var(--text); border-color: var(--line-2); }
 	.frac { color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 	.p { font-variant-numeric: tabular-nums; min-width: 42px; text-align: right; }
 	.meter { position: relative; height: 8px; margin: 8px 0 5px; border-radius: 99px; background: var(--surface-3); }
-	.fill { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: hsl(var(--h) 62% 58%); transition: width 0.3s ease; }
+	.fill { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: hsl(var(--h) 58% 76%); transition: width 0.3s ease; }
 	.fill.low { background: var(--bad); }
 	.thr { position: absolute; left: 75%; top: -3px; bottom: -3px; width: 2px; border-radius: 1px; background: var(--text); opacity: 0.55; }
 	.hint { margin: 0; font-size: var(--fs-xs); color: var(--muted); display: flex; align-items: center; gap: 4px; }
@@ -1517,8 +1599,8 @@
 	dialog::backdrop { background: rgb(0 0 0 / 0.45); backdrop-filter: blur(2px); }
 	dialog header { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 14px; }
 	dialog header div { flex: 1; min-width: 0; }
-	.big-sw { width: 14px; height: 40px; border-radius: 5px; background: hsl(var(--h) 62% 58%); flex: none; }
-	.big-sw.ev { background: repeating-linear-gradient(135deg, hsl(var(--h) 62% 58%) 0 5px, hsl(var(--h) 62% 58% / 0.5) 5px 10px); }
+	.big-sw { width: 14px; height: 40px; border-radius: 5px; background: hsl(var(--h) 58% 76%); flex: none; }
+	.big-sw.ev { background: repeating-linear-gradient(135deg, hsl(var(--h) 58% 76%) 0 5px, hsl(var(--h) 58% 76% / 0.5) 5px 10px); }
 	.kind { margin: 0; font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 	h3 { margin: 2px 0 0; font-size: var(--fs-xl); }
 	.when { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; color: var(--muted); }
@@ -1593,7 +1675,7 @@
 		display: grid;
 		gap: 2px;
 	}
-	.ctx-swatches { display: flex; align-items: center; gap: 5px; padding: 4px; flex-wrap: wrap; }
+	.ctx-swatches { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 4px 6px; }
 	.ctx-swatches .sw-auto { flex: none; }
 	.ctx-swatches .sw-dot {
 		width: 18px;
@@ -1619,7 +1701,7 @@
 	.ctx-menu > button:hover:not(:disabled) { background: var(--surface-2); }
 	.ctx-menu > button:disabled { opacity: 0.4; cursor: default; }
 	.cd-note { flex: 1; font-size: var(--fs-xs); color: var(--muted); }
-	.swatches { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+	.swatches { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex: 1; flex-wrap: wrap; }
 	.sw-auto {
 		min-height: 22px;
 		padding: 0 7px;
@@ -1636,7 +1718,7 @@
 		min-height: 0;
 		padding: 0;
 		border-radius: 5px;
-		background: hsl(var(--sh) 65% 58%);
+		background: hsl(var(--sh) 58% 76%);
 		border: 2px solid transparent;
 	}
 	.sw-dot.sel { border-color: #ffffff; transform: scale(1.12); }

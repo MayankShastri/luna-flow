@@ -148,7 +148,7 @@
 		border-radius: 5px;
 		font-size: 0.72rem;
 		font-weight: 600;
-		background: hsl(var(--h) 62% 58% / 0.22);
+		background: hsl(var(--h) 58% 76% / 0.22);
 		min-width: 0;
 	}
 	.chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -156,11 +156,11 @@
 	.chip.due :global(svg) { color: var(--warn); flex: none; }
 	.more { font-size: 0.7rem; color: var(--muted); padding-left: 4px; }
 	.dots { display: flex; flex-wrap: wrap; gap: 4px; margin-top: auto; padding: 2px 2px 0; }
-	.dots i { width: 7px; height: 7px; border-radius: 50%; background: hsl(var(--h) 62% 58%); }
+	.dots i { width: 7px; height: 7px; border-radius: 50%; background: hsl(var(--h) 58% 76%); }
 	@media (max-width: 700px) {
 		.cell { min-height: 64px; padding: 4px; }
 		.dow { padding: 6px 4px; text-align: center; font-size: 0.65rem; }
-		.chip { font-size: 0; padding: 0; height: 5px; border-radius: 3px; background: hsl(var(--h) 62% 58%); }
+		.chip { font-size: 0; padding: 0; height: 5px; border-radius: 3px; background: hsl(var(--h) 58% 76%); }
 		.chip.due { background: var(--warn); }
 		.chip :global(svg) { display: none; }
 		.more { display: none; }

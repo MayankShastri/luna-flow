@@ -150,8 +150,8 @@
 
 <style>
 	:global(:root) {
-		--accent-h: 258;
-		--accent-s: 88%;
+		--accent-h: 224;
+		--accent-s: 62%;
 		--hue: var(--accent-h);
 		--bg: #09090b;
 		--sidebar: #111114;
@@ -163,21 +163,21 @@
 		--text: #f4f4f6;
 		--muted: #8a8a95;
 		--faint: #585862;
-		--accent: hsl(var(--accent-h) var(--accent-s) 66%);
-		--accent-strong: hsl(var(--accent-h) var(--accent-s) 74%);
-		--accent-soft: hsl(var(--accent-h) var(--accent-s) 66% / 0.15);
-		--on-accent: #ffffff;
-		--good: #34d399;
-		--warn: #f59e0b;
-		--bad: #ef4444;
-		--info: #38bdf8;
-		--moon-lit: #eef3b3;
+		--accent: hsl(var(--accent-h) var(--accent-s) 76%);
+		--accent-strong: hsl(var(--accent-h) var(--accent-s) 84%);
+		--accent-soft: hsl(var(--accent-h) var(--accent-s) 76% / 0.14);
+		--on-accent: #111114;
+		--good: #86d9c3;
+		--warn: #f0c987;
+		--bad: #eba0a8;
+		--info: #93c8f0;
+		--moon-lit: #f3ecc2;
 		--moon-dark: #2a2c32;
 		--heat-0: #1a1b20;
-		--heat-1: hsl(var(--accent-h) 45% 28%);
-		--heat-2: hsl(var(--accent-h) 55% 40%);
-		--heat-3: hsl(var(--accent-h) 70% 54%);
-		--heat-4: hsl(var(--accent-h) 90% 68%);
+		--heat-1: hsl(var(--accent-h) 38% 26%);
+		--heat-2: hsl(var(--accent-h) 46% 38%);
+		--heat-3: hsl(var(--accent-h) 56% 52%);
+		--heat-4: hsl(var(--accent-h) 66% 66%);
 		--radius: 16px;
 		--radius-sm: 10px;
 		--shadow: 0 10px 30px rgba(0, 0, 0, 0.38);

@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS classes (
 	start TEXT NOT NULL,
 	end TEXT NOT NULL,
 	from_date TEXT,
-	to_date TEXT
+	to_date TEXT,
+	kind TEXT NOT NULL DEFAULT 'lecture'
 );
 CREATE TABLE IF NOT EXISTS attendance (
 	class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
@@ -129,6 +130,11 @@ if (!hasCol('events', 'exdates')) db.exec("ALTER TABLE events ADD COLUMN exdates
 if (!hasCol('classes', 'color')) db.exec('ALTER TABLE classes ADD COLUMN color INTEGER');
 if (!hasCol('classes', 'exdates')) db.exec("ALTER TABLE classes ADD COLUMN exdates TEXT NOT NULL DEFAULT ''");
 if (!hasCol('classes', 'repeat')) db.exec("ALTER TABLE classes ADD COLUMN repeat TEXT NOT NULL DEFAULT 'weekly'");
+if (!hasCol('classes', 'kind')) {
+	db.exec("ALTER TABLE classes ADD COLUMN kind TEXT NOT NULL DEFAULT 'lecture'");
+	db.exec("UPDATE classes SET kind = 'lab' WHERE LOWER(name) LIKE '%lab%'");
+	db.exec("UPDATE classes SET kind = 'other' WHERE LOWER(name) IN ('recess', 'break', 'lunch')");
+}
 
 if (!hasCol('pages', 'hidden')) db.exec('ALTER TABLE pages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0');
 
