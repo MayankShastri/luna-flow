@@ -138,6 +138,34 @@ if (!hasCol('classes', 'kind')) {
 
 if (!hasCol('pages', 'hidden')) db.exec('ALTER TABLE pages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0');
 
+db.exec(`
+CREATE TABLE IF NOT EXISTS book_sections (
+	id INTEGER PRIMARY KEY,
+	name TEXT NOT NULL,
+	position INTEGER NOT NULL DEFAULT 0,
+	source_group TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS book_sources (
+	id INTEGER PRIMARY KEY,
+	section_id INTEGER NOT NULL REFERENCES book_sections(id) ON DELETE CASCADE,
+	path TEXT NOT NULL,
+	title TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS book_recent (
+	book_id TEXT PRIMARY KEY,
+	title TEXT NOT NULL,
+	group_name TEXT NOT NULL DEFAULT '',
+	chapter TEXT NOT NULL DEFAULT '',
+	opened_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS book_placements (
+	book_id TEXT PRIMARY KEY,
+	section_key TEXT NOT NULL,
+	position INTEGER NOT NULL DEFAULT 0
+);
+`);
+if (!hasCol('book_sections', 'source_group')) db.exec("ALTER TABLE book_sections ADD COLUMN source_group TEXT NOT NULL DEFAULT ''");
+
 if (!db.prepare('SELECT 1 FROM pages').get()) {
 	const cover = db.prepare("SELECT value FROM settings WHERE key = 'cover'").get()?.value ?? '';
 	db.prepare("INSERT INTO pages (name, icon, cover) VALUES ('My board', 'layout', ?)").run(cover);

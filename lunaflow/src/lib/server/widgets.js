@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { error } from '@sveltejs/kit';
 import { db, LIBRARY } from './db.js';
 import { TYPES } from '$lib/widgets/types.js';
@@ -54,7 +56,7 @@ export function getPage(id) {
 	return page;
 }
 
-const SETTINGS = { name: '', theme: 'dark', accent: 'purple', semester_name: '', semester_start: '', semester_end: '', vault_path: '', books_path: 'C:\\Users\\mayan\\Documents\\systems-books', supermemory_url: '' };
+const SETTINGS = { name: '', theme: 'dark', accent: 'purple', semester_name: '', semester_start: '', semester_end: '', vault_path: '', books_path: '', supermemory_url: '' };
 
 export function getSettings() {
 	const rows = db.prepare('SELECT key, value FROM settings').all();
@@ -122,5 +124,71 @@ export const layout = {
 	settings(values) {
 		const set = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
 		for (const [k, v] of Object.entries(values)) if (k in SETTINGS) set.run(k, String(v));
+	},
+	addBookSection({ name }) {
+		const clean = typeof name === 'string' ? name.trim() : '';
+		if (!clean) error(400, 'section name required');
+		const pos = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 p FROM book_sections').get().p;
+		const id = Number(db.prepare('INSERT INTO book_sections (name, position) VALUES (?, ?)').run(clean, pos).lastInsertRowid);
+		return { id };
+	},
+	renameBookSection({ id, name }) {
+		const clean = typeof name === 'string' ? name.trim() : '';
+		if (!clean) error(400, 'section name required');
+		db.prepare('UPDATE book_sections SET name = ? WHERE id = ?').run(clean, Number(id));
+	},
+	removeBookSection({ id }) {
+		db.prepare('DELETE FROM book_sections WHERE id = ?').run(Number(id));
+	},
+	reorderBookSections({ ids }) {
+		reorder('book_sections', ids);
+	},
+	addBookSource({ section_id, path: dirPath, title = '' }) {
+		const cleanPath = typeof dirPath === 'string' ? dirPath.trim().replace(/^["']|["']$/g, '') : '';
+		if (!cleanPath) error(400, 'folder or .md file path required');
+		let stat;
+		try {
+			stat = fs.statSync(cleanPath);
+		} catch {
+			error(400, `Path not found: ${cleanPath}`);
+		}
+		if (!stat.isDirectory() && !(stat.isFile() && cleanPath.toLowerCase().endsWith('.md'))) {
+			error(400, `Must be a folder or .md file: ${cleanPath}`);
+		}
+		const cleanTitle = typeof title === 'string' ? title.trim() : '';
+		const id = Number(
+			db.prepare('INSERT INTO book_sources (section_id, path, title) VALUES (?, ?, ?)').run(Number(section_id), cleanPath, cleanTitle).lastInsertRowid
+		);
+		return { id };
+	},
+	removeBookSource({ id }) {
+		db.prepare('DELETE FROM book_sources WHERE id = ?').run(Number(id));
+	},
+	promoteBookGroup({ group, name = '' }) {
+		const orig = typeof group === 'string' ? group.trim() : '';
+		const cleanName = (typeof name === 'string' && name.trim()) || orig;
+		if (!orig || !cleanName) error(400, 'section name required');
+		const pos = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 p FROM book_sections').get().p;
+		const id = Number(
+			db.prepare('INSERT INTO book_sections (name, position, source_group) VALUES (?, ?, ?)').run(cleanName, pos, orig).lastInsertRowid
+		);
+		const root = getSettings().books_path?.trim();
+		if (root) {
+			const candidate = path.join(root, ...orig.split(' / '));
+			try {
+				if (fs.statSync(candidate).isDirectory()) {
+					db.prepare('INSERT INTO book_sources (section_id, path, title) VALUES (?, ?, ?)').run(id, candidate, '');
+				}
+			} catch {
+				// ignore if not a direct subfolder
+			}
+		}
+		return { id };
+	},
+	moveBook({ book_id, section_key, ordered_ids = [] }) {
+		if (!book_id || !section_key) error(400, 'book_id and section_key required');
+		const upsert = db.prepare('INSERT OR REPLACE INTO book_placements (book_id, section_key, position) VALUES (?, ?, ?)');
+		const ids = Array.isArray(ordered_ids) && ordered_ids.length ? ordered_ids : [book_id];
+		ids.forEach((id, pos) => upsert.run(String(id), String(section_key), pos));
 	}
 };

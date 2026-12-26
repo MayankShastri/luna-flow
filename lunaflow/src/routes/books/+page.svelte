@@ -1,9 +1,11 @@
 <script>
+	import 'katex/dist/katex.min.css';
 	import Page from '$lib/ui/Page.svelte';
 	import Card from '$lib/ui/Card.svelte';
 	import Empty from '$lib/ui/Empty.svelte';
+	import { api } from '$lib/api.js';
 	import { sectionFor } from '$lib/nav.js';
-	import { BookOpen, ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, List, Search, PanelLeftClose, PanelLeftOpen } from '@lucide/svelte';
+	import { BookOpen, ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Clock, FileText, List, Search, PanelLeftClose, PanelLeftOpen, Plus, FolderPlus, Trash2, X, Pencil, GripVertical } from '@lucide/svelte';
 
 	const s = /** @type {any} */ (sectionFor('/books'));
 	let { data } = $props();
@@ -12,6 +14,156 @@
 	let tocFilter = $state('');
 	let tocOpen = $state(false);
 	let tocHidden = $state(false);
+	let newSecOpen = $state(false);
+	let newSecName = $state('');
+	let addSrcFor = $state(/** @type {number | null} */ (null));
+	let srcPath = $state('');
+	let srcTitle = $state('');
+	let srcError = $state('');
+	let renameSecId = $state(/** @type {number | null} */ (null));
+	let renameGroup = $state(/** @type {string | null} */ (null));
+	let renameVal = $state('');
+	let recentExpanded = $state(false);
+	let recentList = $derived(/** @type {any[]} */ (data.recent ?? []));
+	let visibleRecent = $derived(recentExpanded ? recentList : recentList.slice(0, 5));
+	let collapsedSections = $state(/** @type {Set<string>} */ (new Set()));
+	let sectionOrder = $state(/** @type {string[]} */ ([]));
+	let dragKey = $state(/** @type {string | null} */ (null));
+	let dropKey = $state(/** @type {string | null} */ (null));
+	let dragBookId = $state(/** @type {string | null} */ (null));
+	let dropSectionKey = $state(/** @type {string | null} */ (null));
+	let dropIndex = $state(/** @type {number | null} */ (null));
+
+	$effect(() => {
+		try {
+			const raw = localStorage.getItem('lunarflow:book-collapsed');
+			if (raw) collapsedSections = new Set(JSON.parse(raw));
+			const ord = localStorage.getItem('lunarflow:book-order');
+			if (ord) sectionOrder = JSON.parse(ord);
+		} catch {
+			// ignore
+		}
+	});
+
+	let customSections = $derived(/** @type {any[]} */ (data.sections ?? []));
+	let customNames = $derived(new Set(customSections.map((/** @type {any} */ sec) => sec.name)));
+	let placementMap = $derived(new Map((/** @type {any[]} */ (data.placements ?? [])).map((p) => [p.book_id, p])));
+	let customSectionByName = $derived(new Map(customSections.map((sec) => [sec.name, `sec:${sec.id}`])));
+
+	let orderedSections = $derived.by(() => {
+		const q = bookFilter.trim().toLowerCase();
+		const all = [
+			...customSections.map((sec) => ({ key: `sec:${sec.id}`, kind: /** @type {const} */ ('custom'), sec, group: '', books: /** @type {any[]} */ ([]) })),
+			...grouped.map(([group]) => ({ key: `grp:${group}`, kind: /** @type {const} */ ('group'), sec: null, group, books: /** @type {any[]} */ ([]) }))
+		];
+		const byKey = new Map(all.map((s) => [s.key, s]));
+		for (const b of data.books ?? []) {
+			if (q && !b.title.toLowerCase().includes(q) && !b.group.toLowerCase().includes(q) && !b.description.toLowerCase().includes(q)) continue;
+			const placed = placementMap.get(b.id);
+			const defKey = customSectionByName.get(b.group) ?? `grp:${b.group}`;
+			const targetKey = placed?.section_key && byKey.has(placed.section_key) ? placed.section_key : defKey;
+			byKey.get(targetKey)?.books.push(b);
+		}
+		for (const s of all) {
+			s.books.sort((a, b) => {
+				const pa = placementMap.get(a.id)?.position ?? 9999;
+				const pb = placementMap.get(b.id)?.position ?? 9999;
+				return pa - pb || a.title.localeCompare(b.title);
+			});
+		}
+		if (!sectionOrder.length) return all;
+		const idx = new Map(sectionOrder.map((k, i) => [k, i]));
+		return [...all].sort((a, b) => (idx.get(a.key) ?? 9999) - (idx.get(b.key) ?? 9999));
+	});
+
+	async function moveBookToIndex(/** @type {string} */ bookId, /** @type {string} */ targetSectionKey, /** @type {number | null} */ insertAt = null) {
+		if (!bookId || !targetSectionKey) return;
+		const sec = orderedSections.find((s) => s.key === targetSectionKey);
+		if (!sec) return;
+		const origIdx = sec.books.findIndex((b) => b.id === bookId);
+		const ids = sec.books.map((b) => b.id).filter((id) => id !== bookId);
+		if (insertAt != null) {
+			const adj = origIdx >= 0 && origIdx < insertAt ? insertAt - 1 : insertAt;
+			ids.splice(Math.max(0, Math.min(ids.length, adj)), 0, bookId);
+		} else {
+			ids.push(bookId);
+		}
+		await api({ op: 'moveBook', args: { book_id: bookId, section_key: targetSectionKey, ordered_ids: ids } });
+	}
+
+	function moveSection(/** @type {string} */ fromKey, /** @type {string} */ toKey) {
+		if (!fromKey || !toKey || fromKey === toKey) return;
+		const keys = orderedSections.map((s) => s.key);
+		const fromIdx = keys.indexOf(fromKey);
+		const toIdx = keys.indexOf(toKey);
+		if (fromIdx < 0 || toIdx < 0) return;
+		keys.splice(toIdx, 0, keys.splice(fromIdx, 1)[0]);
+		sectionOrder = keys;
+		localStorage.setItem('lunarflow:book-order', JSON.stringify(keys));
+		const customIds = keys.filter((k) => k.startsWith('sec:')).map((k) => Number(k.slice(4)));
+		if (customIds.length) api({ op: 'reorderBookSections', args: { ids: customIds } });
+	}
+
+	function toggleSection(/** @type {string} */ key) {
+		const next = new Set(collapsedSections);
+		if (next.has(key)) next.delete(key);
+		else next.add(key);
+		collapsedSections = next;
+		localStorage.setItem('lunarflow:book-collapsed', JSON.stringify([...next]));
+	}
+
+	async function saveRename(/** @type {SubmitEvent} */ e) {
+		e.preventDefault();
+		const clean = renameVal.trim();
+		if (!clean) return;
+		if (renameSecId != null) {
+			await api({ op: 'renameBookSection', args: { id: renameSecId, name: clean } });
+			renameSecId = null;
+		} else if (renameGroup) {
+			await api({ op: 'promoteBookGroup', args: { group: renameGroup, name: clean } });
+			renameGroup = null;
+		}
+		renameVal = '';
+	}
+
+	async function promoteAndAdd(/** @type {string} */ group) {
+		const res = await api({ op: 'promoteBookGroup', args: { group } });
+		if (res?.id) {
+			addSrcFor = res.id;
+			srcError = '';
+		}
+	}
+
+	async function createSection(/** @type {SubmitEvent} */ e) {
+		e.preventDefault();
+		if (!newSecName.trim()) return;
+		await api({ op: 'addBookSection', args: { name: newSecName.trim() } });
+		newSecName = '';
+		newSecOpen = false;
+	}
+
+	async function addSource(/** @type {SubmitEvent} */ e, /** @type {number} */ sectionId) {
+		e.preventDefault();
+		srcError = '';
+		if (!srcPath.trim()) return;
+		try {
+			await api({ op: 'addBookSource', args: { section_id: sectionId, path: srcPath.trim(), title: srcTitle.trim() } });
+			srcPath = '';
+			srcTitle = '';
+			addSrcFor = null;
+		} catch (/** @type {any} */ err) {
+			srcError = err?.message || 'Could not add folder';
+		}
+	}
+
+
+	function booksFor(/** @type {string} */ groupName) {
+		const q = bookFilter.trim().toLowerCase();
+		return (data.books ?? []).filter((/** @type {any} */ b) =>
+			b.group === groupName &&
+			(!q || b.title.toLowerCase().includes(q) || b.group.toLowerCase().includes(q) || b.description.toLowerCase().includes(q))
+		);
+	}
 
 	$effect(() => {
 		if (localStorage.getItem('lunarflow:book-toc') === 'hidden') tocHidden = true;
@@ -22,11 +174,12 @@
 		localStorage.setItem('lunarflow:book-toc', tocHidden ? 'hidden' : 'shown');
 	}
 
-	// Group books by folder for the shelf view
+	// Group auto-discovered books from books_path (excluding custom sections which render separately)
 	let grouped = $derived.by(() => {
 		const q = bookFilter.trim().toLowerCase();
 		const list = (data.books ?? []).filter((/** @type {any} */ b) =>
-			!q || b.title.toLowerCase().includes(q) || b.group.toLowerCase().includes(q) || b.description.toLowerCase().includes(q)
+			!customNames.has(b.group) &&
+			(!q || b.title.toLowerCase().includes(q) || b.group.toLowerCase().includes(q) || b.description.toLowerCase().includes(q))
 		);
 		/** @type {Map<string, any[]>} */
 		const map = new Map();
@@ -134,52 +287,471 @@
 		</div>
 	</div>
 {:else}
-	<Page title="Books" subtitle="Read your local mdBook notes directly inside Lunarflow." icon={s.icon} hue={s.hue}>
-		{#if data.error}
+	<Page title="Books" subtitle="Read your local mdBook and Markdown notes directly inside LunaFlow." icon={s.icon} hue={s.hue}>
+		<div class="shelf-tools">
+			<div class="search-box">
+				<Search size={15} />
+				<input bind:value={bookFilter} placeholder="Filter {(data.books ?? []).length} books…" aria-label="Filter books" />
+			</div>
+			{#if newSecOpen}
+				<form class="inline-form" onsubmit={createSection}>
+					<input bind:value={newSecName} placeholder="Section name (e.g. Semester 3)…" aria-label="Section name" required />
+					<button class="btn-sm primary">Create</button>
+					<button type="button" class="btn-sm" onclick={() => ((newSecOpen = false), (newSecName = ''))}>Cancel</button>
+				</form>
+			{:else}
+				<button type="button" class="btn-sm" onclick={() => (newSecOpen = true)}>
+					<Plus size={14} /> New section
+				</button>
+			{/if}
+		</div>
+
+		{#if data.error && !customSections.length}
 			<Card>
-				<Empty icon={BookOpen} title={data.error === 'unset' ? 'No books folder configured' : 'Books folder not found'} text={data.error === 'missing' ? `Could not find ${data.root}` : 'Set your books folder path in Settings.'}>
-					<a class="btn-link" href="/settings">Open Settings <ArrowRight size={14} /></a>
+				<Empty icon={BookOpen} title={data.error === 'unset' ? 'No books added yet' : 'Books folder not found'} text={data.error === 'missing' ? `Could not find ${data.root}` : 'Create a section above to add any notes folder, or set a root folder in Settings.'}>
+					<div class="empty-actions">
+						<button type="button" class="btn-link" onclick={() => (newSecOpen = true)}><Plus size={14} /> Create section</button>
+						<a class="btn-link" href="/settings">Open Settings <ArrowRight size={14} /></a>
+					</div>
 				</Empty>
 			</Card>
-		{:else if !data.books?.length}
+		{:else if !data.books?.length && !customSections.length}
 			<Card>
-				<Empty icon={BookOpen} title="No mdBooks found" text="No directories containing book.toml were found in {data.root}." />
+				<Empty icon={BookOpen} title="No mdBooks found" text="No directories containing book.toml were found in {data.root}. You can also create a section above to add any folder." />
 			</Card>
-		{:else}
-			<div class="shelf-tools">
-				<div class="search-box">
-					<Search size={15} />
-					<input bind:value={bookFilter} placeholder="Filter {data.books.length} books…" aria-label="Filter books" />
-				</div>
-			</div>
+		{/if}
 
-			{#each grouped as [group, books] (group)}
-				<section class="group">
-					<h2 class="gtitle">{group}</h2>
+		{#if recentList.length}
+			{@const isCollapsed = collapsedSections.has('__recent__')}
+			<section class="group">
+				<div class="sec-head">
+					<button type="button" class="sec-toggle" aria-expanded={!isCollapsed} onclick={() => toggleSection('__recent__')}>
+						{#if isCollapsed}<ChevronRight size={14} />{:else}<ChevronDown size={14} />{/if}
+						<Clock size={13} />
+						<span class="gtitle">Recent notes</span>
+					</button>
+					{#if !isCollapsed && recentList.length > 5}
+						<button type="button" class="sec-btn" onclick={() => (recentExpanded = !recentExpanded)}>
+							{#if recentExpanded}<ChevronUp size={13} /> Show top 5{:else}<ChevronDown size={13} /> Show all ({recentList.length}){/if}
+						</button>
+					{/if}
+				</div>
+				{#if !isCollapsed}
 					<div class="cards">
-						{#each books as b (b.id)}
-							<a class="book-card" href="/books?book={encodeURIComponent(b.id)}">
+						{#each visibleRecent as r (r.book_id)}
+							{@const href = r.chapter ? chapterUrl(r.book_id, r.chapter) : `/books?book=${encodeURIComponent(r.book_id)}`}
+							<a class="book-card" {href}>
 								<div class="bc-head">
-									<span class="bc-ic"><BookOpen size={16} /></span>
-									<h3>{b.title}</h3>
+									<span class="bc-ic">{#if r.book?.noteFile}<FileText size={16} />{:else}<BookOpen size={16} />{/if}</span>
+									<h3>{r.title}</h3>
 									<ChevronRight size={16} class="bc-arr" />
 								</div>
-								{#if b.description}
-									<p class="bc-desc">{b.description}</p>
-								{/if}
-								<p class="bc-meta">{b.chapters} {b.chapters === 1 ? 'chapter' : 'chapters'}</p>
+								<p class="bc-meta">{r.group_name}{r.chapter ? ` · ${r.chapter.replace(/\.md$/i, '')}` : ''}</p>
 							</a>
 						{/each}
 					</div>
-				</section>
-			{/each}
+				{/if}
+			</section>
 		{/if}
+
+		{#each orderedSections as entry (entry.key)}
+			{@const isCollapsed = collapsedSections.has(entry.key)}
+			<section
+				class="group"
+				class:dragging={dragKey === entry.key}
+				class:drop-target={dropKey === entry.key && dragKey !== entry.key}
+				draggable={renameSecId == null && renameGroup == null}
+				ondragstart={(e) => {
+					dragKey = entry.key;
+					if (e.dataTransfer) {
+						e.dataTransfer.effectAllowed = 'move';
+						e.dataTransfer.setData('text/plain', entry.key);
+					}
+				}}
+				ondragover={(e) => {
+					if (!dragKey && !dragBookId) return;
+					e.preventDefault();
+					dropKey = entry.key;
+				}}
+				ondrop={(e) => {
+					e.preventDefault();
+					if (dragBookId) {
+						moveBookToIndex(dragBookId, entry.key, dropSectionKey === entry.key ? dropIndex : null);
+						dragBookId = null;
+						dropSectionKey = null;
+						dropIndex = null;
+					} else if (dragKey) {
+						moveSection(dragKey, entry.key);
+					}
+					dragKey = null;
+					dropKey = null;
+				}}
+				ondragend={() => {
+					dragKey = null;
+					dropKey = null;
+					dragBookId = null;
+					dropSectionKey = null;
+					dropIndex = null;
+				}}
+			>
+				{#if entry.kind === 'custom' && entry.sec}
+					{@const sec = entry.sec}
+					{@const secBooks = entry.books}
+					<div class="sec-head">
+						{#if renameSecId === sec.id}
+							<form class="inline-form" onsubmit={saveRename}>
+								<input bind:value={renameVal} aria-label="Section name" required />
+								<button class="btn-sm primary">Save</button>
+								<button type="button" class="btn-sm" onclick={() => (renameSecId = null)}>Cancel</button>
+							</form>
+						{:else}
+							<div class="sec-left">
+								<span class="drag-handle" title="Drag to reorder"><GripVertical size={14} /></span>
+								<button type="button" class="sec-toggle" aria-expanded={!isCollapsed} onclick={() => toggleSection(entry.key)}>
+									{#if isCollapsed}<ChevronRight size={14} />{:else}<ChevronDown size={14} />{/if}
+									<span class="gtitle">{sec.name}</span>
+								</button>
+							</div>
+						{/if}
+						<div class="sec-actions">
+							<button
+								type="button"
+								class="sec-btn"
+								onclick={() => {
+									addSrcFor = addSrcFor === sec.id ? null : sec.id;
+									srcError = '';
+								}}
+							>
+								<FolderPlus size={13} /> Add note / folder
+							</button>
+							<button
+								type="button"
+								class="sec-btn"
+								aria-label="Rename section {sec.name}"
+								title="Rename section"
+								onclick={() => {
+									renameSecId = sec.id;
+									renameGroup = null;
+									renameVal = sec.name;
+								}}
+							>
+								<Pencil size={13} />
+							</button>
+							<button
+								type="button"
+								class="sec-btn danger"
+								aria-label="Delete section {sec.name}"
+								title="Delete section"
+								onclick={() => api({ op: 'removeBookSection', args: { id: sec.id } })}
+							>
+								<Trash2 size={13} />
+							</button>
+						</div>
+					</div>
+
+					{#if !isCollapsed}
+						{#if addSrcFor === sec.id}
+							<form class="add-src" onsubmit={(e) => addSource(e, sec.id)}>
+								<input class="src-path" bind:value={srcPath} placeholder="Paste folder or .md file path (e.g. C:\Users\you\Notes\lecture.md)…" aria-label="Folder or file path" required />
+								<input class="src-title" bind:value={srcTitle} placeholder="Optional title…" aria-label="Optional title" />
+								<button class="btn-sm primary">Add</button>
+								<button type="button" class="btn-sm" onclick={() => ((addSrcFor = null), (srcError = ''))}>Cancel</button>
+								{#if srcError}<p class="src-err">{srcError}</p>{/if}
+							</form>
+						{/if}
+
+						{#if sec.sources.length}
+							<div class="src-pills">
+								{#each sec.sources as src (src.id)}
+									<span class="src-pill" class:missing={src.missing} title={src.path}>
+										<span>{src.title || src.path.split(/[\\/]/).filter(Boolean).pop()}</span>
+										{#if src.missing}<small>missing</small>{/if}
+										<button type="button" aria-label="Remove folder {src.path}" onclick={() => api({ op: 'removeBookSource', args: { id: src.id } })}>
+											<X size={11} />
+										</button>
+									</span>
+								{/each}
+							</div>
+						{/if}
+
+						{#if secBooks.length}
+							<div class="cards">
+								{#each secBooks as b, i (b.id)}
+									<a
+										class="book-card"
+										class:book-dragging={dragBookId === b.id}
+										class:book-drop-before={dragBookId != null && dropSectionKey === entry.key && dropIndex === i}
+										class:book-drop-after={dragBookId != null && dropSectionKey === entry.key && dropIndex === secBooks.length && i === secBooks.length - 1}
+										href="/books?book={encodeURIComponent(b.id)}"
+										draggable="true"
+										ondragstart={(e) => {
+											e.stopPropagation();
+											dragBookId = b.id;
+											dragKey = null;
+											if (e.dataTransfer) {
+												e.dataTransfer.effectAllowed = 'move';
+												e.dataTransfer.setData('text/plain', b.id);
+											}
+										}}
+										ondragover={(e) => {
+											if (!dragBookId) return;
+											e.preventDefault();
+											e.stopPropagation();
+											const rect = e.currentTarget.getBoundingClientRect();
+											dropSectionKey = entry.key;
+											dropIndex = e.clientX < rect.left + rect.width / 2 ? i : i + 1;
+											dropKey = entry.key;
+										}}
+										ondrop={(e) => {
+											if (!dragBookId) return;
+											e.preventDefault();
+											e.stopPropagation();
+											moveBookToIndex(dragBookId, entry.key, dropIndex);
+											dragBookId = null;
+											dropSectionKey = null;
+											dropIndex = null;
+											dropKey = null;
+										}}
+										ondragend={(e) => {
+											e.stopPropagation();
+											dragBookId = null;
+											dropSectionKey = null;
+											dropIndex = null;
+											dropKey = null;
+										}}
+									>
+										<div class="bc-head">
+											<span class="bc-ic"><BookOpen size={16} /></span>
+											<h3>{b.title}</h3>
+											<ChevronRight size={16} class="bc-arr" />
+										</div>
+										{#if b.description}
+											<p class="bc-desc">{b.description}</p>
+										{/if}
+										<p class="bc-meta">{b.chapters} {b.chapters === 1 ? 'chapter' : 'chapters'}</p>
+									</a>
+								{/each}
+							</div>
+						{:else if !sec.sources.length}
+							<p class="sec-empty">No folders linked yet — click <b>Add note / folder</b> to point to your notes.</p>
+						{:else}
+							<p class="sec-empty">No mdBooks or markdown files found in the linked folder(s).</p>
+						{/if}
+					{/if}
+				{:else}
+					{@const group = entry.group}
+					{@const books = entry.books}
+					<div class="sec-head">
+						{#if renameGroup === group}
+							<form class="inline-form" onsubmit={saveRename}>
+								<input bind:value={renameVal} aria-label="Section name" required />
+								<button class="btn-sm primary">Save</button>
+								<button type="button" class="btn-sm" onclick={() => (renameGroup = null)}>Cancel</button>
+							</form>
+						{:else}
+							<div class="sec-left">
+								<span class="drag-handle" title="Drag to reorder"><GripVertical size={14} /></span>
+								<button type="button" class="sec-toggle" aria-expanded={!isCollapsed} onclick={() => toggleSection(entry.key)}>
+									{#if isCollapsed}<ChevronRight size={14} />{:else}<ChevronDown size={14} />{/if}
+									<span class="gtitle">{group}</span>
+								</button>
+							</div>
+						{/if}
+						<div class="sec-actions">
+							<button type="button" class="sec-btn" onclick={() => promoteAndAdd(group)}>
+								<FolderPlus size={13} /> Add note / folder
+							</button>
+							<button
+								type="button"
+								class="sec-btn"
+								aria-label="Rename section {group}"
+								title="Rename section"
+								onclick={() => {
+									renameGroup = group;
+									renameSecId = null;
+									renameVal = group;
+								}}
+							>
+								<Pencil size={13} />
+							</button>
+						</div>
+					</div>
+					{#if !isCollapsed}
+						<div class="cards">
+							{#each books as b, i (b.id)}
+								<a
+									class="book-card"
+									class:book-dragging={dragBookId === b.id}
+									class:book-drop-before={dragBookId != null && dropSectionKey === entry.key && dropIndex === i}
+									class:book-drop-after={dragBookId != null && dropSectionKey === entry.key && dropIndex === books.length && i === books.length - 1}
+									href="/books?book={encodeURIComponent(b.id)}"
+									draggable="true"
+									ondragstart={(e) => {
+										e.stopPropagation();
+										dragBookId = b.id;
+										dragKey = null;
+										if (e.dataTransfer) {
+											e.dataTransfer.effectAllowed = 'move';
+											e.dataTransfer.setData('text/plain', b.id);
+										}
+									}}
+									ondragover={(e) => {
+										if (!dragBookId) return;
+										e.preventDefault();
+										e.stopPropagation();
+										const rect = e.currentTarget.getBoundingClientRect();
+										dropSectionKey = entry.key;
+										dropIndex = e.clientX < rect.left + rect.width / 2 ? i : i + 1;
+										dropKey = entry.key;
+									}}
+									ondrop={(e) => {
+										if (!dragBookId) return;
+										e.preventDefault();
+										e.stopPropagation();
+										moveBookToIndex(dragBookId, entry.key, dropIndex);
+										dragBookId = null;
+										dropSectionKey = null;
+										dropIndex = null;
+										dropKey = null;
+									}}
+									ondragend={(e) => {
+										e.stopPropagation();
+										dragBookId = null;
+										dropSectionKey = null;
+										dropIndex = null;
+										dropKey = null;
+									}}
+								>
+									<div class="bc-head">
+										<span class="bc-ic"><BookOpen size={16} /></span>
+										<h3>{b.title}</h3>
+										<ChevronRight size={16} class="bc-arr" />
+									</div>
+									{#if b.description}
+										<p class="bc-desc">{b.description}</p>
+									{/if}
+									<p class="bc-meta">{b.chapters} {b.chapters === 1 ? 'chapter' : 'chapters'}</p>
+								</a>
+							{/each}
+						</div>
+					{/if}
+				{/if}
+			</section>
+		{/each}
 	</Page>
 {/if}
 
 <style>
 	/* Shelf */
-	.shelf-tools { margin-bottom: 4px; }
+	.shelf-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+	.inline-form { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+	.inline-form input { min-height: 34px; padding: 4px 10px; font-size: var(--fs-sm); min-width: 220px; }
+	.btn-sm {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		min-height: 34px;
+		padding: 0 12px;
+		border-radius: 9px;
+		font-size: var(--fs-xs);
+		font-weight: 600;
+		background: var(--surface);
+		border: 1px solid var(--line);
+		color: var(--text);
+	}
+	.btn-sm:hover { border-color: var(--line-strong); }
+	.btn-sm.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+	.empty-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
+	.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+	.sec-head .gtitle { margin: 0; }
+	.sec-left { display: flex; align-items: center; gap: 4px; }
+	.drag-handle {
+		display: inline-grid;
+		place-items: center;
+		width: 20px;
+		height: 22px;
+		border-radius: 5px;
+		color: var(--faint);
+		opacity: 0.45;
+		cursor: grab;
+	}
+	.sec-head:hover .drag-handle { opacity: 1; color: var(--muted); }
+	.drag-handle:active { cursor: grabbing; }
+	.group.dragging { opacity: 0.45; }
+	.group.drop-target { box-shadow: 0 -2px 0 0 var(--accent); padding-top: 6px; border-radius: 4px; }
+	.book-card.book-dragging { opacity: 0.4; }
+	.book-card { position: relative; }
+	.book-card.book-drop-before::before,
+	.book-card.book-drop-after::after {
+		content: '';
+		position: absolute;
+		top: 6px;
+		bottom: 6px;
+		width: 2px;
+		border-radius: 2px;
+		background: var(--accent);
+		pointer-events: none;
+	}
+	.book-card.book-drop-before::before { left: -9px; }
+	.book-card.book-drop-after::after { right: -9px; }
+	.sec-toggle {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 26px;
+		padding: 0 4px 0 0;
+		border: 0;
+		background: transparent;
+		color: var(--muted);
+		cursor: pointer;
+	}
+	.sec-toggle:hover { color: var(--text); }
+	.sec-actions { display: flex; align-items: center; gap: 6px; }
+	.sec-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		min-height: 26px;
+		padding: 0 9px;
+		border-radius: 7px;
+		font-size: var(--fs-xs);
+		background: var(--surface);
+		border: 1px solid var(--line);
+		color: var(--muted);
+	}
+	.sec-btn:hover { color: var(--text); border-color: var(--line-strong); }
+	.sec-btn.danger:hover { color: var(--bad); border-color: var(--bad); }
+	.add-src {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 8px;
+		padding: 10px 12px;
+		margin-bottom: 12px;
+		border-radius: 11px;
+		background: var(--surface);
+		border: 1px solid var(--line);
+	}
+	.src-path { flex: 2 1 260px; min-height: 34px; padding: 4px 10px; font-size: var(--fs-xs); }
+	.src-title { flex: 1 1 140px; min-height: 34px; padding: 4px 10px; font-size: var(--fs-xs); }
+	.src-err { flex-basis: 100%; margin: 2px 0 0; font-size: var(--fs-xs); color: var(--bad); }
+	.src-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+	.src-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		padding: 3px 8px 3px 10px;
+		border-radius: 999px;
+		background: var(--surface);
+		border: 1px solid var(--line);
+		font-size: var(--fs-xs);
+		color: var(--muted);
+	}
+	.src-pill.missing { border-color: var(--bad); color: var(--bad); }
+	.src-pill small { opacity: 0.8; }
+	.src-pill button { display: grid; place-items: center; width: 16px; height: 16px; min-height: 0; padding: 0; border: 0; background: transparent; color: inherit; opacity: 0.7; }
+	.src-pill button:hover { opacity: 1; }
+	.sec-empty { margin: 0; font-size: var(--fs-xs); color: var(--faint); }
 	.search-box {
 		display: flex;
 		align-items: center;
@@ -315,8 +887,8 @@
 	}
 	.edge-nav {
 		position: absolute;
-		top: 44px;
-		bottom: 10px;
+		top: 64px;
+		bottom: 12px;
 		width: 48px;
 		display: flex;
 		justify-content: center;
@@ -341,6 +913,9 @@
 		background: rgba(255, 255, 255, 0.055);
 	}
 	.prose { max-width: 76ch; margin: 0 auto; line-height: 1.7; font-size: 0.98rem; color: var(--text); }
+	.prose :global(img) { max-width: 100%; height: auto; border-radius: 10px; margin: 12px 0; border: 1px solid var(--line); }
+	.prose :global(.math-block) { overflow-x: auto; padding: 6px 0; }
+	.prose :global(.katex-display) { margin: 0.6em 0; }
 	.prose :global(h1) { font-size: 1.85rem; line-height: 1.2; margin: 0 0 1rem; letter-spacing: -0.02em; }
 	.prose :global(h2) { font-size: 1.35rem; margin: 2rem 0 0.75rem; padding-bottom: 0.35rem; border-bottom: 1px solid var(--line); }
 	.prose :global(h3) { font-size: 1.12rem; margin: 1.5rem 0 0.5rem; }
