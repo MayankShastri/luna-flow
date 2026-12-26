@@ -159,7 +159,7 @@
 			<div class="top-left">
 				<button class="ghost icon menu-btn" aria-label="Open menu" onclick={() => (drawer = true)}><Menu size={19} /></button>
 				<span class="crumb">
-					<span class="faint">Mycelial Hub</span>
+					<span class="faint">LunaFlow</span>
 					<span class="faint">/</span>
 					<span>{current?.label ?? (path === '/settings' ? 'Settings' : 'Board')}</span>
 				</span>
@@ -204,6 +204,9 @@
 <CommandPalette bind:open={palette} pages={data.pages} />
 
 <style>
+	:global(html, body) {
+		overscroll-behavior: none;
+	}
 	@font-face {
 		font-family: 'Minecraft';
 		src: url('/fonts/MinecraftRegular-Bmg3.otf') format('opentype');

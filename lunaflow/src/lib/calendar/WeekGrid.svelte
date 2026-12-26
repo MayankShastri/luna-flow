@@ -518,7 +518,7 @@
 <style>
 	.scroll-wrap {
 		container-type: inline-size;
-		max-height: 640px;
+		max-height: var(--cal-max-h, 640px);
 		overflow: auto;
 		scrollbar-width: none;
 		-ms-overflow-style: none;

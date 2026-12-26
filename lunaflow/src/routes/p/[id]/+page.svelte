@@ -38,7 +38,7 @@
 	}
 </script>
 
-<svelte:head><title>{data.page.name} · Mycelial Hub</title></svelte:head>
+<svelte:head><title>{data.page.name} · LunaFlow</title></svelte:head>
 
 <div class="page">
 	{#if data.page.cover}

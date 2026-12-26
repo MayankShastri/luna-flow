@@ -5,7 +5,7 @@
 	import Empty from '$lib/ui/Empty.svelte';
 	import { api } from '$lib/api.js';
 	import { sectionFor } from '$lib/nav.js';
-	import { BookOpen, ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Clock, FileText, List, Search, PanelLeftClose, PanelLeftOpen, Plus, FolderPlus, Trash2, X, Pencil, GripVertical } from '@lucide/svelte';
+	import { BookOpen, ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Clock, FileText, List, Search, ZoomIn, ZoomOut, PanelLeftClose, PanelLeftOpen, Plus, FolderPlus, Trash2, X, Pencil, GripVertical } from '@lucide/svelte';
 
 	const s = /** @type {any} */ (sectionFor('/books'));
 	let { data } = $props();
@@ -14,6 +14,67 @@
 	let tocFilter = $state('');
 	let tocOpen = $state(false);
 	let tocHidden = $state(false);
+	let proseEl = $state(/** @type {HTMLElement | undefined} */ (undefined));
+	let barHidden = $state(false);
+	let readerZoom = $state(100);
+
+	$effect(() => {
+		const z = Number(localStorage.getItem('lunarflow:book-zoom'));
+		if (z >= 70 && z <= 160) readerZoom = z;
+	});
+
+	function setZoom(/** @type {number} */ next) {
+		readerZoom = Math.max(70, Math.min(160, next));
+		localStorage.setItem('lunarflow:book-zoom', String(readerZoom));
+	}
+
+	$effect(() => {
+		if (!data.book) {
+			barHidden = false;
+			return;
+		}
+		let lastY = window.scrollY;
+		barHidden = false;
+		const onScroll = () => {
+			const y = window.scrollY;
+			if (y <= 80) barHidden = false;
+			else if (y > lastY + 8) barHidden = true;
+			else if (y < lastY - 8) barHidden = false;
+			lastY = y;
+		};
+		window.addEventListener('scroll', onScroll, { passive: true });
+		return () => window.removeEventListener('scroll', onScroll);
+	});
+
+	$effect(() => {
+		const html = data.book?.html;
+		const el = proseEl;
+		if (!html || !el) return;
+		const nodes = /** @type {HTMLElement[]} */ ([...el.querySelectorAll('.mermaid')]);
+		if (!nodes.length) return;
+		let cancelled = false;
+		import('mermaid').then(async ({ default: mermaid }) => {
+			if (cancelled) return;
+			const t = document.documentElement.dataset.theme;
+			const isLight = t === 'light' || t === 'moonlight';
+			mermaid.initialize({
+				startOnLoad: false,
+				theme: isLight ? 'default' : 'dark',
+				securityLevel: 'loose'
+			});
+			for (const n of nodes) {
+				if (!n.dataset.src) n.dataset.src = n.textContent ?? '';
+				else {
+					n.removeAttribute('data-processed');
+					n.textContent = n.dataset.src;
+				}
+			}
+			await mermaid.run({ nodes });
+		});
+		return () => {
+			cancelled = true;
+		};
+	});
 	let newSecOpen = $state(false);
 	let newSecName = $state('');
 	let addSrcFor = $state(/** @type {number | null} */ (null));
@@ -203,7 +264,7 @@
 </script>
 
 <svelte:head>
-	<title>{data.book ? `${data.book.title} · Books` : 'Books'} · Mycelial Hub</title>
+	<title>{data.book ? `${data.book.title} · Books` : 'Books'} · LunaFlow</title>
 </svelte:head>
 
 {#if data.book}
@@ -240,7 +301,7 @@
 			</aside>
 
 			<main class="prose-wrap">
-				<div class="reader-bar">
+				<div class="reader-bar" class:hidden={barHidden}>
 					{#if tocHidden}
 						<button class="ghost icon toc-toggle" onclick={toggleToc} title="Show contents" aria-label="Show contents">
 							<PanelLeftOpen size={17} />
@@ -249,6 +310,18 @@
 					<a class="back" href="/books"><ArrowLeft size={15} /> All books</a>
 					<span class="sep">/</span>
 					<strong class="btitle">{data.book.title}</strong>
+					<div class="zoom-ctrl" role="group" aria-label="Text zoom">
+						<button type="button" class="zoom-btn" title="Zoom out" aria-label="Zoom out" disabled={readerZoom <= 70} onclick={() => setZoom(readerZoom - 10)}>
+							<ZoomOut size={14} />
+						</button>
+						<button type="button" class="zoom-pct" title="Reset zoom (100%)" onclick={() => setZoom(100)}>
+							<Search size={12} />
+							<span>{readerZoom}%</span>
+						</button>
+						<button type="button" class="zoom-btn" title="Zoom in" aria-label="Zoom in" disabled={readerZoom >= 160} onclick={() => setZoom(readerZoom + 10)}>
+							<ZoomIn size={14} />
+						</button>
+					</div>
 					<button class="ghost toc-btn" onclick={() => (tocOpen = !tocOpen)} aria-expanded={tocOpen}>
 						<List size={15} /> Contents
 					</button>
@@ -263,7 +336,7 @@
 						<span class="edge-ic"><ChevronRight size={24} /></span>
 					</a>
 				{/if}
-				<article class="prose">
+				<article class="prose" bind:this={proseEl} style:--zoom={readerZoom / 100}>
 					{@html data.book.html}
 				</article>
 
@@ -818,17 +891,56 @@
 		gap: 16px;
 	}
 	.reader-bar {
+		position: sticky;
+		top: 0;
+		z-index: 20;
 		display: flex;
 		align-items: center;
 		gap: 8px;
-		margin: 0 -40px 14px;
-		padding: 0 40px 10px;
+		margin: -16px -40px 14px;
+		padding: 14px 40px 10px;
+		background: var(--surface);
+		border-radius: var(--radius) var(--radius) 0 0;
 		border-bottom: 1px solid var(--line);
+		transition: transform 0.2s ease, opacity 0.2s ease;
+	}
+	.reader-bar.hidden {
+		transform: translateY(-100%);
+		opacity: 0;
+		pointer-events: none;
 	}
 	.back { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); text-decoration: none; font-size: var(--fs-sm); font-weight: 550; }
 	.back:hover { color: var(--tint); }
 	.sep { color: var(--faint); }
 	.btitle { font-size: var(--fs-base); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.zoom-ctrl {
+		margin-left: auto;
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		padding: 2px;
+		border-radius: 999px;
+		background: var(--surface-2);
+		border: 1px solid var(--line);
+		flex: none;
+	}
+	.zoom-btn, .zoom-pct {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 4px;
+		height: 24px;
+		min-height: 0;
+		padding: 0 7px;
+		border: 0;
+		border-radius: 999px;
+		background: transparent;
+		color: var(--muted);
+		font-size: 11px;
+		font-variant-numeric: tabular-nums;
+	}
+	.zoom-btn:hover:not(:disabled), .zoom-pct:hover { color: var(--text); background: var(--surface-3); }
+	.zoom-btn:disabled { opacity: 0.35; cursor: default; }
 	.toc-top { display: flex; align-items: center; gap: 8px; }
 	.toc-toggle { color: var(--muted); flex: none; }
 	.toc-toggle:hover { color: var(--text); }
@@ -912,10 +1024,21 @@
 		color: var(--text);
 		background: rgba(255, 255, 255, 0.055);
 	}
-	.prose { max-width: 76ch; margin: 0 auto; line-height: 1.7; font-size: 0.98rem; color: var(--text); }
+	.prose { max-width: 76ch; margin: 0 auto; line-height: 1.7; font-size: calc(0.98rem * var(--zoom, 1)); color: var(--text); }
 	.prose :global(img) { max-width: 100%; height: auto; border-radius: 10px; margin: 12px 0; border: 1px solid var(--line); }
 	.prose :global(.math-block) { overflow-x: auto; padding: 6px 0; }
 	.prose :global(.katex-display) { margin: 0.6em 0; }
+	.prose :global(.mermaid) {
+		display: flex;
+		justify-content: center;
+		overflow-x: auto;
+		padding: 14px;
+		margin: 14px 0;
+		border-radius: 10px;
+		background: var(--surface-2);
+		border: 1px solid var(--line);
+	}
+	.prose :global(.mermaid svg) { max-width: 100%; height: auto; }
 	.prose :global(h1) { font-size: 1.85rem; line-height: 1.2; margin: 0 0 1rem; letter-spacing: -0.02em; }
 	.prose :global(h2) { font-size: 1.35rem; margin: 2rem 0 0.75rem; padding-bottom: 0.35rem; border-bottom: 1px solid var(--line); }
 	.prose :global(h3) { font-size: 1.12rem; margin: 1.5rem 0 0.5rem; }
@@ -937,6 +1060,46 @@
 		line-height: 1.5;
 	}
 	.prose :global(pre code) { background: transparent; padding: 0; font-size: 0.85rem; }
+	.prose :global(.hljs) { color: #e2e8f0; }
+	.prose :global(.hljs-comment),
+	.prose :global(.hljs-quote) { color: #6e7b91; font-style: italic; }
+	.prose :global(.hljs-keyword),
+	.prose :global(.hljs-selector-tag),
+	.prose :global(.hljs-subst) { color: #c4a7e7; }
+	.prose :global(.hljs-number),
+	.prose :global(.hljs-literal),
+	.prose :global(.hljs-variable),
+	.prose :global(.hljs-template-variable) { color: #f6c177; }
+	.prose :global(.hljs-string),
+	.prose :global(.hljs-doctag),
+	.prose :global(.hljs-regexp) { color: #9ccfd8; }
+	.prose :global(.hljs-title),
+	.prose :global(.hljs-section),
+	.prose :global(.hljs-selector-id),
+	.prose :global(.hljs-title.function_) { color: #93c8f0; }
+	.prose :global(.hljs-type),
+	.prose :global(.hljs-title.class_),
+	.prose :global(.hljs-built_in) { color: #86d9c3; }
+	.prose :global(.hljs-attr),
+	.prose :global(.hljs-attribute),
+	.prose :global(.hljs-property),
+	.prose :global(.hljs-meta) { color: #eba0a8; }
+	:global(:root[data-theme='light']) .prose :global(.hljs),
+	:global(:root[data-theme='moonlight']) .prose :global(.hljs) { color: #1f2328; }
+	:global(:root[data-theme='light']) .prose :global(.hljs-comment),
+	:global(:root[data-theme='moonlight']) .prose :global(.hljs-comment) { color: #6e7781; }
+	:global(:root[data-theme='light']) .prose :global(.hljs-keyword),
+	:global(:root[data-theme='moonlight']) .prose :global(.hljs-keyword) { color: #7c3aed; }
+	:global(:root[data-theme='light']) .prose :global(.hljs-number),
+	:global(:root[data-theme='moonlight']) .prose :global(.hljs-number) { color: #b45309; }
+	:global(:root[data-theme='light']) .prose :global(.hljs-string),
+	:global(:root[data-theme='moonlight']) .prose :global(.hljs-string) { color: #0f766e; }
+	:global(:root[data-theme='light']) .prose :global(.hljs-title),
+	:global(:root[data-theme='moonlight']) .prose :global(.hljs-title) { color: #1d4ed8; }
+	:global(:root[data-theme='light']) .prose :global(.hljs-type),
+	:global(:root[data-theme='moonlight']) .prose :global(.hljs-type),
+	:global(:root[data-theme='light']) .prose :global(.hljs-built_in),
+	:global(:root[data-theme='moonlight']) .prose :global(.hljs-built_in) { color: #047857; }
 	.prose :global(blockquote) {
 		margin: 1rem 0;
 		padding: 6px 16px;
@@ -987,6 +1150,6 @@
 		.toc { display: none; position: static; max-height: 60vh; }
 		.toc.open { display: grid; }
 		.prose-wrap { padding: 16px 18px 24px; }
-		.reader-bar { margin: 0 -18px 14px; padding: 0 18px 10px; }
+		.reader-bar { margin: -16px -18px 14px; padding: 14px 18px 10px; }
 	}
 </style>

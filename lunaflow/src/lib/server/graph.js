@@ -169,7 +169,7 @@ function dedupe(links) {
 
 // ---------- Obsidian vault ----------
 
-const SKIP_DIRS = new Set(['node_modules', 'graft', '.svelte-kit', 'mycelial-hub', 'lunarflow', '.pi']);
+const SKIP_DIRS = new Set(['node_modules', 'graft', '.svelte-kit', 'lunaflow', '.pi']);
 const MAX_FILES = 5000;
 
 /** Relative paths (forward slashes) of *.md files under root. */

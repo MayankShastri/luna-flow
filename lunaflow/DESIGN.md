@@ -1,4 +1,4 @@
-# Mycelial Hub — design brief
+# LunaFlow — design brief
 
 Personal dashboard for a uni student (classes, uni projects, art courses, habits, focus, Pi Learn).
 Feedback so far: the widget-grid version felt **lacklustre and cramped**. Goal now: a polished app

@@ -1,6 +1,6 @@
 {
-	"name": "Mycelial Hub",
-	"short_name": "Hub",
+	"name": "LunaFlow",
+	"short_name": "LunaFlow",
 	"start_url": "/",
 	"display": "standalone",
 	"background_color": "#191919",

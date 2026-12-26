@@ -1,4 +1,4 @@
-# Mycelial Hub
+# LunaFlow
 
 Personal dashboard. Local only. Data lives in `data/hub.db` (SQLite) — back that file up.
 

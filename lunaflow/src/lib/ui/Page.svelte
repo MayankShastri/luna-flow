@@ -8,7 +8,7 @@
 	let { title, subtitle = '', icon: Icon = null, hue = 258, wide = false, actions = null, children } = $props();
 </script>
 
-<svelte:head><title>{title} · Mycelial Hub</title></svelte:head>
+<svelte:head><title>{title} · LunaFlow</title></svelte:head>
 
 <div class="page" class:wide style:--hue={hue}>
 	<header>
@@ -28,7 +28,7 @@
 		--tint-soft: hsl(var(--hue) 72% 64% / 0.14);
 		width: 100%;
 		box-sizing: border-box;
-		padding: 20px 32px 72px;
+		padding: 20px 32px 24px;
 		display: grid;
 		gap: 22px;
 		align-content: start;
@@ -57,7 +57,7 @@
 	p { margin: 4px 0 0; color: var(--muted); font-size: var(--fs-base); }
 	.actions { display: flex; gap: 8px; flex-wrap: wrap; }
 	@media (max-width: 700px) {
-		.page { padding: 20px 16px 64px; gap: 18px; }
+		.page { padding: 20px 16px 24px; gap: 18px; }
 		.badge { width: 40px; height: 40px; border-radius: 12px; }
 	}
 	:global(:root[data-theme='light']) .page {

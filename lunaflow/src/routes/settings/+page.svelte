@@ -13,7 +13,7 @@
 	const ACCENTS = [['purple', '258'], ['blue', '212'], ['teal', '172'], ['rose', '348'], ['amber', '32']];
 </script>
 
-<svelte:head><title>Settings · Mycelial Hub</title></svelte:head>
+<svelte:head><title>Settings · LunaFlow</title></svelte:head>
 
 <div class="wrap">
 	<h2>Settings</h2>

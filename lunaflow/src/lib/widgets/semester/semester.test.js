@@ -1,4 +1,4 @@
-// Run from mycelial-hub/: node src/lib/widgets/semester/semester.test.js
+// Run from lunaflow/: node src/lib/widgets/semester/semester.test.js
 // @ts-nocheck — assertion script, nulls are the point
 import assert from 'node:assert/strict';
 import { semester, streaks } from '../../server/metrics.js';

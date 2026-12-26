@@ -1,4 +1,4 @@
-// node src/lib/server/graph.test.js — self-check for note parsing and Supermemory normalisation (run from mycelial-hub/).
+// node src/lib/server/graph.test.js — self-check for note parsing and Supermemory normalisation (run from lunaflow/).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { parseNote, buildVaultGraph, normaliseDocs, smBase } from './graph.js';

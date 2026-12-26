@@ -2,7 +2,7 @@
 // Pure module (no $lib imports) so the date parser is testable with plain node.
 
 // Key lives in the parent folder's .env (shared with Pi Learn). Vite/$env only read
-// mycelial-hub/.env, so load ../.env into process.env ourselves (cwd = mycelial-hub).
+// lunaflow/.env, so load ../.env into process.env ourselves (cwd = lunaflow).
 try {
 	process.loadEnvFile?.('../.env');
 } catch {}

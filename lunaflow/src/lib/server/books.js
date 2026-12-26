@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Marked } from 'marked';
 import katex from 'katex';
+import hljs from 'highlight.js';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '.obsidian', 'book', 'target', '_shared']);
 
@@ -339,6 +340,26 @@ export function loadBookChapter(root, bookId, requestedChapter, sections = []) {
 					}
 				],
 				renderer: {
+					code({ text, lang }) {
+						const baseLang = (lang || '').split(/[,\s]/)[0].trim().toLowerCase();
+						if (baseLang === 'mermaid') {
+							const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+							return `<div class="mermaid">${esc}</div>\n`;
+						}
+						let htmlCode;
+						try {
+							if (baseLang && hljs.getLanguage(baseLang)) {
+								htmlCode = hljs.highlight(text, { language: baseLang }).value;
+							} else if (text.trim().length > 12) {
+								htmlCode = hljs.highlightAuto(text).value;
+							} else {
+								htmlCode = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+							}
+						} catch {
+							htmlCode = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+						}
+						return `<pre><code class="hljs${baseLang ? ` language-${baseLang}` : ''}">${htmlCode}</code></pre>\n`;
+					},
 					image({ href, title, text }) {
 						const src = assetUrl(href);
 						const t = title ? ` title="${title}"` : '';

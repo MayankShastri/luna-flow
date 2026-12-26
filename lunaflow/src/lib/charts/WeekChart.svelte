@@ -114,12 +114,14 @@
 		{/if}
 	{/if}
 
-	<table class="sr">
-		<caption>{name}</caption>
-		<tbody>
-			{#each points as p}<tr><th scope="row">{p.tip}</th><td>{format(p.value)}</td></tr>{/each}
-		</tbody>
-	</table>
+	<div class="sr">
+		<table>
+			<caption>{name}</caption>
+			<tbody>
+				{#each points as p}<tr><th scope="row">{p.tip}</th><td>{format(p.value)}</td></tr>{/each}
+			</tbody>
+		</table>
+	</div>
 </div>
 
 <style>
@@ -152,6 +154,8 @@
 	.tip b { font-size: 0.95rem; font-weight: 600; }
 	.sr {
 		position: absolute;
+		top: 0;
+		left: 0;
 		width: 1px;
 		height: 1px;
 		overflow: hidden;

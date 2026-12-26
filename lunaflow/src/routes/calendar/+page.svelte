@@ -1,5 +1,5 @@
 <script>
-	import { ChevronLeft, ChevronRight, Flag, UserCheck, Check, X, CalendarDays, Trash2, TriangleAlert, Clock, Repeat, Bell, AlignLeft, MoreHorizontal, Scissors, Copy, CopyPlus, Palette } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, Flag, UserCheck, Check, X, CalendarDays, Trash2, TriangleAlert, Clock, Repeat, Bell, AlignLeft, MoreHorizontal, Scissors, Copy, CopyPlus, Palette, Maximize2, Minimize2 } from '@lucide/svelte';
 	import Page from '$lib/ui/Page.svelte';
 	import Card from '$lib/ui/Card.svelte';
 	import Tabs from '$lib/ui/Tabs.svelte';
@@ -20,6 +20,14 @@
 	const s = /** @type {any} */ (sectionFor('/calendar'));
 
 	let view = $state(page.url.searchParams.get('view') === 'month' ? 'month' : 'week');
+	let wideView = $state(false);
+	$effect(() => {
+		if (localStorage.getItem('lunarflow:cal-wide') === '1') wideView = true;
+	});
+	function toggleWide() {
+		wideView = !wideView;
+		localStorage.setItem('lunarflow:cal-wide', wideView ? '1' : '0');
+	}
 	let anchor = $state('');
 	let snapSeq = $state(0);
 	let day = $derived(anchor || data.today); // selected day (phone agenda) + the week/month shown
@@ -1043,7 +1051,7 @@
 <svelte:window onkeydown={onPopKey} />
 
 <Page title={s.label} icon={s.icon} hue={s.hue} subtitle={summary} wide>
-	<div class="layout">
+	<div class="layout" class:wide-cal={wideView}>
 		<Card hero pad={false} class="hero">
 			<div class="toolbar">
 				<div class="nav">
@@ -1052,7 +1060,19 @@
 					<button class="ghost icon" aria-label="Next {view}" onclick={() => shift(1)}><ChevronRight size={18} /></button>
 					<h2 aria-live="polite">{title}</h2>
 				</div>
-				<Tabs options={[['week', 'Week'], ['month', 'Month']]} bind:value={view} label="Calendar view" />
+				<div class="toolbar-right">
+					<Tabs options={[['week', 'Week'], ['month', 'Month']]} bind:value={view} label="Calendar view" />
+					<button
+						type="button"
+						class="ghost icon expand-btn"
+						title={wideView ? 'Show Attendance sidebar' : 'Full page view'}
+						aria-label={wideView ? 'Show Attendance sidebar' : 'Full page view'}
+						aria-pressed={wideView}
+						onclick={toggleWide}
+					>
+						{#if wideView}<Minimize2 size={16} />{:else}<Maximize2 size={16} />{/if}
+					</button>
+				</div>
 			</div>
 
 			{#if view === 'week'}
@@ -1589,6 +1609,19 @@
 
 <style>
 	.layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 24px; align-items: stretch; }
+	.layout.wide-cal { grid-template-columns: minmax(0, 1fr); }
+	.layout.wide-cal .side { display: none; }
+	.toolbar-right { display: flex; align-items: center; gap: 8px; }
+	.expand-btn {
+		width: 34px;
+		height: 34px;
+		min-height: 0;
+		border-radius: 9px;
+		border: 1px solid var(--line);
+		background: var(--surface-2);
+		color: var(--muted);
+	}
+	.expand-btn:hover, .expand-btn[aria-pressed='true'] { color: var(--text); border-color: var(--line-strong); }
 	.side { display: grid; min-width: 0; }
 	.side :global(.card) { height: 100%; max-height: 760px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; }
 	.side-att { flex: 3 1 0; min-height: 0; display: flex; flex-direction: column; }

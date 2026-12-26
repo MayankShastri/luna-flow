@@ -1,4 +1,4 @@
-// node src/lib/server/metrics.test.js — self-check for the pure helpers (run from mycelial-hub/).
+// node src/lib/server/metrics.test.js — self-check for the pure helpers (run from lunaflow/).
 import assert from 'node:assert/strict';
 import { days, heatLevels } from './metrics.js';
 

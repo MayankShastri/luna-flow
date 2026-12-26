@@ -1,5 +1,5 @@
 <script>
-	import { Check, Flame, ChevronLeft, ChevronRight, Plus, Pencil, Trophy, TrendingUp, CalendarRange, Trash2, ArrowUp, X, Sparkles } from '@lucide/svelte';
+	import { Check, Flame, ChevronLeft, ChevronRight, Plus, Pencil, Trophy, TrendingUp, CalendarRange, Trash2, MoreHorizontal, X, Sparkles } from '@lucide/svelte';
 	import Page from '$lib/ui/Page.svelte';
 	import Card from '$lib/ui/Card.svelte';
 	import Tabs from '$lib/ui/Tabs.svelte';
@@ -60,9 +60,14 @@
 	let thisWeek = $derived(weeks.at(-1)?.pct ?? 0);
 	let change = $derived(thisWeek - (weeks.at(-2)?.pct ?? 0));
 
-	// Editing
-	let editing = $state(false);
+	// Inline editing, menu & drag-to-reorder
+	let addingHabit = $state(false);
 	let newHabit = $state('');
+	let menuHabit = $state(/** @type {string | null} */ (null));
+	let renamingHabit = $state(/** @type {string | null} */ (null));
+	let renameVal = $state('');
+	let dragHabit = $state(/** @type {string | null} */ (null));
+	let dropHabitIdx = $state(/** @type {number | null} */ (null));
 	let err = $state('');
 	/** @param {any} body */
 	async function run(body) {
@@ -74,43 +79,56 @@
 		}
 	}
 	const setItems = (/** @type {string[]} */ items) => run({ op: 'update', args: { id: group.id, items } });
-	function addHabit(/** @type {SubmitEvent} */ e) {
+	async function addHabit(/** @type {SubmitEvent} */ e) {
 		e.preventDefault();
 		const name = newHabit.trim();
 		if (!name || habits.includes(name)) return;
-		setItems([...habits, name]);
+		await setItems([...habits, name]);
 		newHabit = '';
+		addingHabit = false;
 	}
-	/** @param {string} from @param {Event} e */
-	function rename(from, e) {
-		const input = /** @type {HTMLInputElement} */ (e.currentTarget);
-		const to = input.value.trim();
-		if (to && to !== from) run({ id: group.id, op: 'rename', args: { from, to } });
-		else input.value = from;
+	async function saveRename(/** @type {string} */ from) {
+		const to = renameVal.trim();
+		renamingHabit = null;
+		if (to && to !== from && !habits.includes(to)) {
+			await run({ id: group.id, op: 'rename', args: { from, to } });
+		}
 	}
-	/** @param {string} h */
-	function removeHabit(h) {
-		if (confirm(`Remove "${h}" from ${group.title}? Its check-ins are kept and come back if you re-add the same name.`)) setItems(habits.filter((x) => x !== h));
+	function removeHabit(/** @type {string} */ h) {
+		menuHabit = null;
+		setItems(habits.filter((x) => x !== h));
 	}
-	/** @param {number} i */
-	const moveUp = (i) => setItems(habits.map((h, k) => (k === i - 1 ? habits[i] : k === i ? habits[i - 1] : h)));
+	async function moveHabitTo(/** @type {string} */ fromHabit, /** @type {number | null} */ insertAt) {
+		if (!fromHabit || insertAt == null) return;
+		const origIdx = habits.indexOf(fromHabit);
+		if (origIdx < 0) return;
+		const list = habits.filter((h) => h !== fromHabit);
+		const adj = origIdx < insertAt ? insertAt - 1 : insertAt;
+		list.splice(Math.max(0, Math.min(list.length, adj)), 0, fromHabit);
+		if (list.every((h, i) => h === habits[i])) return;
+		await setItems(list);
+	}
 	async function newGroup() {
-		const out = await run({ op: 'create', args: { type: 'habits', title: 'New group' } });
+		const name = prompt('New group name:', 'New group')?.trim();
+		if (!name) return;
+		const out = await run({ op: 'create', args: { type: 'habits', title: name } });
 		if (!out) return;
 		await run({ op: 'update', args: { id: out.id, items: [] } });
 		sel = out.id;
-		editing = true;
 	}
 	async function deleteGroup() {
 		if (!confirm(`Delete the empty group "${group.title}"?`)) return;
 		await run({ op: 'remove', args: { id: group.id } });
 		sel = 0;
-		editing = false;
 	}
 </script>
 
+<svelte:window onclick={() => (menuHabit = null)} />
+
 {#snippet actions()}
-	<button class="btn" onclick={() => (editing = !editing)} aria-pressed={editing}><Pencil size={15} /> {editing ? 'Done editing' : 'Edit habits'}</button>
+	{#if group?.library && !group.checks.length && data.groups.length > 1}
+		<button class="btn danger-btn" onclick={deleteGroup}><Trash2 size={15} /> Delete empty group</button>
+	{/if}
 	<button class="btn" onclick={newGroup}><Plus size={16} /> New group</button>
 {/snippet}
 
@@ -129,79 +147,164 @@
 			</div>
 		{/if}
 
-		{#if editing}
-			<Card title="Edit “{group.title}”" icon={Pencil}>
-				<div class="edit">
-					<label class="gtitle">Group name
-						<input value={group.title} onchange={(e) => run({ op: 'update', args: { id: group.id, title: e.currentTarget.value.trim() || group.title } })} />
-					</label>
-					<ol>
-						{#each habits as h, i (h)}
-							<li>
-								<span class="n">{i + 1}</span>
-								<input value={h} aria-label="Rename {h}" onchange={(e) => rename(h, e)} />
-								<button class="ghost icon" aria-label="Move {h} up" disabled={!i} onclick={() => moveUp(i)}><ArrowUp size={16} /></button>
-								<button class="ghost icon del" aria-label="Remove {h}" onclick={() => removeHabit(h)}><Trash2 size={16} /></button>
-							</li>
-						{/each}
-					</ol>
-					<form onsubmit={addHabit}>
-						<input bind:value={newHabit} placeholder="New habit, e.g. Read 10 pages" aria-label="New habit" />
-						<button class="primary"><Plus size={16} /> Add habit</button>
-					</form>
-					<div class="editfoot">
-						{#if err}<p class="err" role="alert">{err}</p>{/if}
-						{#if group.library && !group.checks.length && data.groups.length > 1}
-							<button class="danger" onclick={deleteGroup}><Trash2 size={15} /> Delete empty group</button>
-						{/if}
-						<button class="primary" onclick={() => (editing = false)}><Check size={16} /> Done</button>
-					</div>
-				</div>
-			</Card>
-		{/if}
+		{#if err}<p class="err" role="alert">{err}</p>{/if}
 
-		{#if !habits.length}
-			<Card hero>
-				<Empty icon={Flame} title="No habits in {group.title} yet" text="Add a few small daily habits — streaks start with day one.">
-					{#if !editing}<button class="primary" onclick={() => (editing = true)}><Plus size={16} /> Add habits</button>{/if}
-				</Empty>
-			</Card>
-		{:else}
-			<!-- Hero: today's check-in -->
-			<Card hero pad={false}>
-				<div class="checkin">
-					<div class="ringbox">
-						<Ring pct={todayPct} size={168} stroke={14} label="{doneToday} of {habits.length} habits done today">
-							<div class="ringin">
-								<b>{doneToday}<span>/{habits.length}</span></b>
-								<small>{todayPct === 100 ? 'all done!' : 'today'}</small>
-							</div>
-						</Ring>
-						<p class="date">{fmtDate(T, { weekday: 'long', day: 'numeric', month: 'long' })}</p>
-						{#if todayPct === 100}<p class="perfect"><Sparkles size={15} /> Perfect day</p>{/if}
-					</div>
-					<div class="cards">
-						{#each habits as h (h)}
-							{@const on = has(h, T)}
-							{@const st = stats[h]}
-							<button class="hcard" class:on aria-pressed={on} onclick={() => toggle(h, T)}>
+		<!-- Hero: today's check-in -->
+		<Card hero pad={false}>
+			<div class="checkin">
+				<div class="ringbox">
+					<Ring pct={todayPct} size={168} stroke={14} label="{doneToday} of {habits.length} habits done today">
+						<div class="ringin">
+							<b>{doneToday}<span>/{habits.length}</span></b>
+							<small>{habits.length && todayPct === 100 ? 'all done!' : 'today'}</small>
+						</div>
+					</Ring>
+					<p class="date">{fmtDate(T, { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+					{#if habits.length && todayPct === 100}<p class="perfect"><Sparkles size={15} /> Perfect day</p>{/if}
+				</div>
+				<div class="cards">
+					{#each habits as h, i (h)}
+						{@const on = has(h, T)}
+						{@const st = stats[h]}
+						<div
+							class="hcard-slot"
+							class:dragging={dragHabit === h}
+							class:drop-before={dragHabit != null && dropHabitIdx === i}
+							class:drop-after={dragHabit != null && dropHabitIdx === habits.length && i === habits.length - 1}
+							draggable={renamingHabit !== h}
+							ondragstart={(e) => {
+								dragHabit = h;
+								menuHabit = null;
+								if (e.dataTransfer) {
+									e.dataTransfer.effectAllowed = 'move';
+									e.dataTransfer.setData('text/plain', h);
+								}
+							}}
+							ondragover={(e) => {
+								if (!dragHabit) return;
+								e.preventDefault();
+								const rect = e.currentTarget.getBoundingClientRect();
+								dropHabitIdx = e.clientX < rect.left + rect.width / 2 ? i : i + 1;
+							}}
+							ondrop={(e) => {
+								if (!dragHabit) return;
+								e.preventDefault();
+								moveHabitTo(dragHabit, dropHabitIdx);
+								dragHabit = null;
+								dropHabitIdx = null;
+							}}
+							ondragend={() => {
+								dragHabit = null;
+								dropHabitIdx = null;
+							}}
+						>
+							<div
+								class="hcard"
+								class:on
+								role="button"
+								tabindex="0"
+								aria-pressed={on}
+								onclick={() => {
+									if (renamingHabit !== h) toggle(h, T);
+								}}
+								onkeydown={(e) => {
+									if ((e.key === 'Enter' || e.key === ' ') && renamingHabit !== h) {
+										e.preventDefault();
+										toggle(h, T);
+									}
+								}}
+							>
 								<span class="top">
 									<span class="tick"><Check size={20} strokeWidth={3} /></span>
-									<span class="streak" class:hot={st.current > 0} title="{st.current}-day streak">
-										<Flame size={16} />{st.current}
+									<span class="top-r">
+										<span class="streak" class:hot={st.current > 0} title="{st.current}-day streak">
+											<Flame size={16} />{st.current}
+										</span>
+										<button
+											type="button"
+											class="h-more"
+											aria-label="Habit options for {h}"
+											aria-expanded={menuHabit === h}
+											onclick={(e) => {
+												e.stopPropagation();
+												menuHabit = menuHabit === h ? null : h;
+											}}
+										>
+											<MoreHorizontal size={15} />
+										</button>
 									</span>
 								</span>
-								<span class="hn">{h}</span>
+								{#if renamingHabit === h}
+									<!-- svelte-ignore a11y_autofocus -->
+									<input
+										class="hn-edit"
+										bind:value={renameVal}
+										autofocus
+										onclick={(e) => e.stopPropagation()}
+										onkeydown={(e) => {
+											e.stopPropagation();
+											if (e.key === 'Enter') saveRename(h);
+											else if (e.key === 'Escape') renamingHabit = null;
+										}}
+										onblur={() => saveRename(h)}
+									/>
+								{:else}
+									<span class="hn">{h}</span>
+								{/if}
 								<span class="strip" aria-label="Last 7 days: {last7.filter((d) => has(h, d)).length} of 7">
 									{#each last7 as d (d)}
 										<i class:done={has(h, d)} class:now={d === T} title={fmtDate(d, { weekday: 'short', day: 'numeric' })}></i>
 									{/each}
 								</span>
-							</button>
-						{/each}
-					</div>
+							</div>
+
+							{#if menuHabit === h}
+								<div class="h-menu" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.key === 'Escape' && (menuHabit = null)}>
+									<button
+										type="button"
+										role="menuitem"
+										onclick={() => {
+											menuHabit = null;
+											renamingHabit = h;
+											renameVal = h;
+										}}
+									>
+										<Pencil size={13} /> Rename
+									</button>
+									<button type="button" role="menuitem" class="danger-item" onclick={() => removeHabit(h)}>
+										<Trash2 size={13} /> Delete
+									</button>
+								</div>
+							{/if}
+						</div>
+					{/each}
+
+					{#if addingHabit}
+						<form class="hcard hcard-form" onsubmit={addHabit}>
+							<!-- svelte-ignore a11y_autofocus -->
+							<input
+								bind:value={newHabit}
+								placeholder="Habit name…"
+								aria-label="New habit"
+								autofocus
+								onkeydown={(e) => e.key === 'Escape' && ((addingHabit = false), (newHabit = ''))}
+							/>
+							<div class="hcard-form-actions">
+								<button type="submit" class="btn-xs primary">Add</button>
+								<button type="button" class="btn-xs" onclick={() => ((addingHabit = false), (newHabit = ''))}>Cancel</button>
+							</div>
+						</form>
+					{:else}
+						<button type="button" class="hcard-add" onclick={() => (addingHabit = true)}>
+							<Plus size={18} />
+							<span>Add habit</span>
+						</button>
+					{/if}
 				</div>
-			</Card>
+			</div>
+		</Card>
+
+		{#if habits.length}
 
 			<!-- Month grid -->
 			<Card title="Month" icon={CalendarRange}>
@@ -297,22 +400,116 @@
 	.date { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 	.perfect { margin: 0; display: flex; align-items: center; gap: 6px; color: var(--tint); font-weight: 600; font-size: var(--fs-sm); }
 	.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+	.hcard-slot { position: relative; }
+	.hcard-slot.dragging { opacity: 0.4; }
+	.hcard-slot.drop-before::before,
+	.hcard-slot.drop-after::after {
+		content: '';
+		position: absolute;
+		top: 8px;
+		bottom: 8px;
+		width: 2px;
+		border-radius: 2px;
+		background: var(--tint);
+		pointer-events: none;
+		z-index: 4;
+	}
+	.hcard-slot.drop-before::before { left: -9px; }
+	.hcard-slot.drop-after::after { right: -9px; }
 	.hcard {
 		display: grid;
 		gap: 12px;
 		padding: 16px;
 		min-height: 132px;
+		box-sizing: border-box;
 		border-radius: 16px;
 		border: 1px solid var(--line);
 		background: var(--surface-2);
 		text-align: left;
 		align-content: space-between;
+		cursor: pointer;
 		transition: border-color 0.15s, background 0.2s, transform 0.12s;
 	}
 	.hcard:hover { border-color: var(--tint); }
-	.hcard:active { transform: scale(0.98); }
 	.hcard.on { background: color-mix(in srgb, var(--tint) 16%, var(--surface)); border-color: color-mix(in srgb, var(--tint) 55%, transparent); }
-	.top { display: flex; align-items: center; justify-content: space-between; }
+	.top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+	.top-r { display: inline-flex; align-items: center; gap: 4px; }
+	.h-more {
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 24px;
+		min-height: 0;
+		padding: 0;
+		border: 0;
+		border-radius: 6px;
+		background: transparent;
+		color: var(--muted);
+		opacity: 0;
+		transition: opacity 0.15s, background 0.15s, color 0.15s;
+	}
+	.hcard:hover .h-more, .h-more[aria-expanded='true'], .h-more:focus-visible { opacity: 1; }
+	.h-more:hover { background: var(--surface-3); color: var(--text); }
+	.h-menu {
+		position: absolute;
+		top: 44px;
+		right: 10px;
+		z-index: 20;
+		min-width: 126px;
+		padding: 4px;
+		border-radius: 10px;
+		background: var(--surface);
+		border: 1px solid var(--line-strong);
+		box-shadow: var(--shadow);
+		display: grid;
+		gap: 2px;
+	}
+	.h-menu button {
+		display: flex;
+		align-items: center;
+		gap: 7px;
+		width: 100%;
+		min-height: 30px;
+		padding: 4px 8px;
+		border: 0;
+		border-radius: 7px;
+		background: transparent;
+		font-size: var(--fs-xs);
+		text-align: left;
+	}
+	.h-menu button:hover { background: var(--surface-2); }
+	.h-menu button.danger-item { color: var(--bad); }
+	.hn-edit {
+		width: 100%;
+		min-height: 30px;
+		padding: 4px 8px;
+		font-size: var(--fs-base);
+		font-weight: 650;
+		border-radius: 8px;
+	}
+	.hcard-add {
+		display: grid;
+		place-items: center;
+		align-content: center;
+		gap: 6px;
+		min-height: 132px;
+		padding: 16px;
+		border-radius: 16px;
+		border: 1.5px dashed var(--line-strong);
+		background: transparent;
+		color: var(--muted);
+		font-size: var(--fs-sm);
+		font-weight: 550;
+		transition: border-color 0.15s, color 0.15s, background 0.15s;
+	}
+	.hcard-add:hover { border-color: var(--tint); color: var(--text); background: var(--surface); }
+	.hcard-form { cursor: default; align-content: center; gap: 10px; border-style: dashed; border-color: var(--tint); }
+	.hcard-form input { width: 100%; min-height: 34px; padding: 4px 9px; font-size: var(--fs-sm); box-sizing: border-box; }
+	.hcard-form-actions { display: flex; gap: 6px; }
+	.btn-xs { min-height: 28px; padding: 0 10px; border-radius: 7px; font-size: var(--fs-xs); font-weight: 600; }
+	.btn-xs.primary { background: var(--tint); border-color: var(--tint); color: var(--bg); }
+	.danger-btn { color: var(--bad); }
+	.danger-btn:hover { border-color: var(--bad); }
 	.tick {
 		display: grid;
 		place-items: center;

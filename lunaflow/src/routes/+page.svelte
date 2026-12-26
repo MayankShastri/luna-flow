@@ -49,7 +49,7 @@
 	const openQuickAdd = () => window.dispatchEvent(new CustomEvent('lunarflow:palette'));
 </script>
 
-<svelte:head><title>Home · Mycelial Hub</title></svelte:head>
+<svelte:head><title>Home · LunaFlow</title></svelte:head>
 
 <div class="page">
 	<!-- 1 · Inline Telemetry Pills -->
@@ -192,7 +192,7 @@
 <style>
 	.page {
 		width: 100%;
-		padding: 16px 32px 72px;
+		padding: 16px 32px 24px;
 		box-sizing: border-box;
 		display: grid;
 		gap: 18px;
