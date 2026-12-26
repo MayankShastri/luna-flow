@@ -70,16 +70,24 @@ export const ops = {
 			'INSERT INTO classes (widget_id, name, weekday, start, end, from_date, to_date, color, repeat, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
 		).run(w.id, name.trim(), weekday, start, end, clean(from_date), clean(to_date), cleanHue(color), clean(repeat) ?? 'weekly', cleanClassKind(kind));
 	},
-	updateClass(w, { id, name, weekday, start, end, color = null, repeat = 'weekly', kind = 'lecture' }) {
+	updateClass(w, { id, name, weekday, start, end, color = null, repeat = 'weekly', kind = 'lecture', day = null }) {
 		weekday = Number(weekday);
 		if (!clean(name) || !clean(start) || !clean(end) || !(weekday >= 0 && weekday <= 6)) error(400, 'name, weekday, start, end required');
-		db.prepare('UPDATE classes SET name = ?, weekday = ?, start = ?, end = ?, color = ?, repeat = ?, kind = ? WHERE id = ? AND widget_id = ?').run(
+		const orig = db.prepare('SELECT from_date, to_date, repeat FROM classes WHERE id = ? AND widget_id = ?').get(id, w.id);
+		const rep = clean(repeat) ?? 'weekly';
+		const isSingle = rep === 'none' || (orig?.from_date && orig?.to_date && orig.from_date === orig.to_date);
+		const targetDay = clean(day);
+		const fromDate = targetDay && isSingle ? targetDay : (orig?.from_date ?? null);
+		const toDate = targetDay && isSingle ? targetDay : (rep === 'none' && orig?.from_date ? orig.from_date : (orig?.to_date ?? null));
+		db.prepare('UPDATE classes SET name = ?, weekday = ?, start = ?, end = ?, from_date = ?, to_date = ?, color = ?, repeat = ?, kind = ? WHERE id = ? AND widget_id = ?').run(
 			name.trim(),
 			weekday,
 			start,
 			end,
+			fromDate,
+			toDate,
 			cleanHue(color),
-			clean(repeat) ?? 'weekly',
+			rep,
 			cleanClassKind(kind),
 			id,
 			w.id

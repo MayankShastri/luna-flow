@@ -130,17 +130,19 @@
 	/** @type {HTMLInputElement | undefined} */
 	let attDateInput = $state();
 
-	// Attendance per subject name (across timetables)
+	// Attendance per subject name (across timetables), grouped case-insensitively
 	let stats = $derived.by(() => {
 		/** @type {Map<string, {name:string, kind:'lecture'|'lab', widget_id:number, attended:number, held:number}>} */
 		const m = new Map();
 		for (const c of data.classes) {
 			const k = c.kind ?? 'lecture';
 			if (k === 'other') continue;
-			if (!m.has(c.name)) m.set(c.name, { name: c.name, kind: k, widget_id: c.widget_id, attended: 0, held: 0 });
+			const key = c.name.trim().toLowerCase();
+			if (!m.has(key)) m.set(key, { name: c.name.trim(), kind: k, widget_id: c.widget_id, attended: 0, held: 0 });
 		}
 		for (const k of data.marks) {
-			const st = m.get(byId.get(k.class_id)?.name);
+			const cls = byId.get(k.class_id);
+			const st = cls ? m.get(cls.name.trim().toLowerCase()) : undefined;
 			if (st) (st.held++, (st.attended += k.attended));
 		}
 		return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -247,6 +249,39 @@
 	/** @type {any[]} */
 	let clipboard = $state([]);
 
+	/** @type {null | { title: string, day: string, time: string, count: number, onCombine: () => Promise<void>, onKeepBoth: () => Promise<void> }} */
+	let dupPrompt = $state(null);
+	let dupSaving = $state(false);
+
+	/** @param {string} title @param {string} targetDay @param {string | null} start @param {string | null} end @param {string | null} [ignoreKey] */
+	function findDuplicate(title, targetDay, start, end, ignoreKey = null) {
+		const norm = title.trim().toLowerCase();
+		if (!norm || !targetDay) return null;
+		const s = start ?? '';
+		const e = end ?? '';
+		return itemsIn(targetDay, targetDay).find(
+			(x) =>
+				x.key !== ignoreKey &&
+				(x.kind === 'class' || x.kind === 'event') &&
+				x.name.trim().toLowerCase() === norm &&
+				(x.start ?? '') === s &&
+				(x.end ?? '') === e
+		) ?? null;
+	}
+
+	/** @param {'combine' | 'keep'} action */
+	async function resolveDup(action) {
+		if (!dupPrompt) return;
+		dupSaving = true;
+		try {
+			if (action === 'combine') await dupPrompt.onCombine();
+			else await dupPrompt.onKeepBoth();
+			dupPrompt = null;
+		} finally {
+			dupSaving = false;
+		}
+	}
+
 	/** @type {null | { mode: 'edit' | 'delete', title: string, fromPopover: boolean, diffs: { label: string, oldVal: string, newVal: string }[], apply: (scope: 'this' | 'following' | 'all') => Promise<void> }} */
 	let repeatPrompt = $state(null);
 	let repeatScope = $state(/** @type {'this' | 'following' | 'all'} */ ('this'));
@@ -311,6 +346,21 @@
 
 	let evType = $state(/** @type {ItemType} */ ('event'));
 	let evTitle = $state('');
+	let similarSubjects = $derived.by(() => {
+		const q = evTitle.trim().toLowerCase().replace(/\s+/g, ' ');
+		if (q.length < 2) return [];
+		const exact = stats.find((s) => s.name.toLowerCase() === q);
+		if (exact) {
+			return evType === 'event' || evTitle.trim() !== exact.name ? [{ ...exact, exact: true }] : [];
+		}
+		return stats
+			.filter((s) => {
+				const n = s.name.toLowerCase();
+				return n.includes(q) || q.includes(n) || n.split(/\s+/)[0] === q.split(/\s+/)[0];
+			})
+			.slice(0, 2)
+			.map((s) => ({ ...s, exact: false }));
+	});
 	let evDay = $state('');
 	let evStart = $state('09:00');
 	let evEnd = $state('10:00');
@@ -442,70 +492,96 @@
 			}
 		}
 
-		evSaving = true;
-		try {
-			if (editTarget && (editTarget.kind === 'class') !== targetIsClass) {
-				await api({
-					id: widgetId,
-					op: 'convertItem',
-					args: {
-						fromKind: editTarget.kind,
-						id: editTarget.id,
-						occDay: editTarget.day,
-						scope: 'all',
-						data: {
-							title: evTitle.trim(),
-							day: evDay,
+		const runSave = async () => {
+			evSaving = true;
+			try {
+				if (editTarget && (editTarget.kind === 'class') !== targetIsClass) {
+					await api({
+						id: widgetId,
+						op: 'convertItem',
+						args: {
+							fromKind: editTarget.kind,
+							id: editTarget.id,
+							occDay: editTarget.day,
+							scope: 'all',
+							data: {
+								title: evTitle.trim(),
+								day: evDay,
+								weekday: wd,
+								start: evStart,
+								end: evEnd,
+								allDay: targetIsClass ? false : evAllDay,
+								description: evDesc.trim(),
+								repeat: evRepeat,
+								reminder_mins: evReminder === '' ? null : Number(evReminder),
+								color: evColor,
+								class_kind: targetIsClass ? evType : undefined
+							}
+						}
+					});
+				} else if (targetIsClass) {
+					await api({
+						id: widgetId,
+						op: editTarget ? 'updateClass' : 'addClass',
+						args: {
+							...(editTarget && { id: editTarget.id }),
+							name: evTitle.trim(),
 							weekday: wd,
+							day: evDay,
 							start: evStart,
 							end: evEnd,
-							allDay: targetIsClass ? false : evAllDay,
+							color: evColor,
+							repeat: evRepeat,
+							kind: evType,
+							...(!editTarget && { from_date: evDay, ...(evRepeat === 'none' && { to_date: evDay }) })
+						}
+					});
+				} else {
+					await api({
+						id: widgetId,
+						op: editTarget ? 'updateEvent' : 'addEvent',
+						args: {
+							...(editTarget && { id: editTarget.id }),
+							title: evTitle.trim(),
+							day: evDay,
+							time: evAllDay ? null : evStart,
+							end_time: evAllDay ? null : evEnd,
 							description: evDesc.trim(),
 							repeat: evRepeat,
 							reminder_mins: evReminder === '' ? null : Number(evReminder),
-							color: evColor,
-							class_kind: targetIsClass ? evType : undefined
+							color: evColor
 						}
-					}
-				});
-			} else if (targetIsClass) {
-				await api({
-					id: widgetId,
-					op: editTarget ? 'updateClass' : 'addClass',
-					args: {
-						...(editTarget && { id: editTarget.id }),
-						name: evTitle.trim(),
-						weekday: wd,
-						start: evStart,
-						end: evEnd,
-						color: evColor,
-						repeat: evRepeat,
-						kind: evType,
-						...(!editTarget && { from_date: evDay, ...(evRepeat === 'none' && { to_date: evDay }) })
-					}
-				});
-			} else {
-				await api({
-					id: widgetId,
-					op: editTarget ? 'updateEvent' : 'addEvent',
-					args: {
-						...(editTarget && { id: editTarget.id }),
-						title: evTitle.trim(),
-						day: evDay,
-						time: evAllDay ? null : evStart,
-						end_time: evAllDay ? null : evEnd,
-						description: evDesc.trim(),
-						repeat: evRepeat,
-						reminder_mins: evReminder === '' ? null : Number(evReminder),
-						color: evColor
-					}
-				});
+					});
+				}
+				createOpen = false;
+				editTarget = null;
+			} finally {
+				evSaving = false;
 			}
-			createOpen = false;
-			editTarget = null;
-		} finally {
-			evSaving = false;
+		};
+
+		const dupStart = targetIsClass || !evAllDay ? evStart : null;
+		const dupEnd = targetIsClass || !evAllDay ? evEnd : null;
+		const dup = findDuplicate(evTitle.trim(), evDay, dupStart, dupEnd, editTarget?.key ?? null);
+		if (dup) {
+			const target = editTarget;
+			dupPrompt = {
+				title: evTitle.trim(),
+				day: evDay,
+				time: dupStart ? `${dupStart}–${dupEnd}` : 'All day',
+				count: 1,
+				onCombine: async () => {
+					if (target) {
+						await api({ id: target.widget_id, op: target.kind === 'class' ? 'removeClass' : 'removeEvent', args: { id: target.id } });
+					}
+					createOpen = false;
+					editTarget = null;
+				},
+				onKeepBoth: runSave
+			};
+			return;
 		}
+		await runSave();
 	}
 
 	function copyCurrent() {
@@ -777,7 +853,7 @@
 			const { td, s, e } = buildMove(t);
 			if (t.kind === 'class') {
 				const wd = new Date(td + 'T12:00:00').getDay();
-				return { id: t.widget_id, op: 'updateClass', args: { id: t.class_id, name: t.name, weekday: wd, start: s, end: e, color: t.color ?? null, repeat: t.repeat ?? 'weekly' } };
+				return { id: t.widget_id, op: 'updateClass', args: { id: t.class_id, name: t.name, weekday: wd, day: td, start: s, end: e, color: t.color ?? null, repeat: t.repeat ?? 'weekly', kind: t.class_kind ?? 'lecture' } };
 			}
 			return { id: t.widget_id, op: 'updateEvent', args: { id: t.id, title: t.name, day: td, time: s, end_time: e, description: t.description ?? '', repeat: t.repeat ?? 'none', reminder_mins: t.reminder_mins ?? null, color: t.color ?? null } };
 		};
@@ -817,6 +893,21 @@
 		}
 
 		const ops = targets.filter((t) => t.start).map(directOp);
+		if (targets.length === 1 && findDuplicate(item.name, newDay, start, end, item.key)) {
+			dupPrompt = {
+				title: item.name,
+				day: newDay,
+				time: `${start}–${end}`,
+				count: 1,
+				onCombine: async () => {
+					await api(deleteOp(item));
+				},
+				onKeepBoth: async () => {
+					if (ops.length) await apiBatch(ops);
+				}
+			};
+			return;
+		}
 		if (ops.length) await apiBatch(ops);
 		if (targets.length > 1) selectedKeys = new Set();
 	}
@@ -832,7 +923,10 @@
 		const dayShift = Math.round((Date.parse(targetDay) - Date.parse(anchorClip.day)) / 864e5);
 		const minShift = targetStart && anchorClip.start ? toM(targetStart) - toM(anchorClip.start) : 0;
 
-		const ops = [];
+		const allOps = [];
+		const nonDupOps = [];
+		/** @type {any[]} */
+		const dupHits = [];
 		for (const c of clipboard) {
 			const destDay = addDays(c.day, dayShift);
 			let start = c.allDay ? null : c.start;
@@ -844,32 +938,55 @@
 				start = fmtM(sM);
 				end = fmtM(eM);
 			}
-			if (c.kind === 'class') {
-				const wd = new Date(destDay + 'T12:00:00').getDay();
-				ops.push({ id: widgetId, op: 'addClass', args: { name: c.title, weekday: wd, start: start ?? '09:00', end: end ?? '10:00', from_date: destDay, to_date: destDay, repeat: 'none', kind: c.class_kind ?? 'lecture', color: c.color } });
+			const op =
+				c.kind === 'class'
+					? { id: widgetId, op: 'addClass', args: { name: c.title, weekday: new Date(destDay + 'T12:00:00').getDay(), start: start ?? '09:00', end: end ?? '10:00', from_date: destDay, to_date: destDay, repeat: 'none', kind: c.class_kind ?? 'lecture', color: c.color } }
+					: {
+							id: widgetId,
+							op: 'addEvent',
+							args: {
+								title: c.title,
+								day: destDay,
+								time: start,
+								end_time: end,
+								description: c.description,
+								repeat: 'none',
+								reminder_mins: c.reminder === '' ? null : Number(c.reminder),
+								color: c.color
+							}
+						};
+			allOps.push(op);
+			if (findDuplicate(c.title, destDay, start, end)) {
+				dupHits.push({ title: c.title, day: destDay, time: start ? `${start}–${end}` : 'All day' });
 			} else {
-				ops.push({
-					id: widgetId,
-					op: 'addEvent',
-					args: {
-						title: c.title,
-						day: destDay,
-						time: start,
-						end_time: end,
-						description: c.description,
-						repeat: 'none',
-						reminder_mins: c.reminder === '' ? null : Number(c.reminder),
-						color: c.color
-					}
-				});
+				nonDupOps.push(op);
 			}
 		}
-		if (ops.length) await apiBatch(ops);
+		if (dupHits.length) {
+			dupPrompt = {
+				title: dupHits.length === 1 ? dupHits[0].title : `${dupHits.length} events`,
+				day: dupHits[0].day,
+				time: dupHits[0].time,
+				count: dupHits.length,
+				onCombine: async () => {
+					if (nonDupOps.length) await apiBatch(nonDupOps);
+				},
+				onKeepBoth: async () => {
+					if (allOps.length) await apiBatch(allOps);
+				}
+			};
+			return;
+		}
+		if (allOps.length) await apiBatch(allOps);
 	}
 
 	/** @param {KeyboardEvent} e */
 	function onPopKey(e) {
 		if (e.key === 'Escape') {
+			if (dupPrompt) {
+				dupPrompt = null;
+				return;
+			}
 			if (repeatPrompt) {
 				repeatPrompt = null;
 				return;
@@ -1278,7 +1395,36 @@
 				</div>
 			</div>
 
-			<input class="cd-title" bind:value={evTitle} placeholder={isClassType(evType) ? 'Subject / class name…' : 'Event title…'} required />
+			<input
+				class="cd-title"
+				bind:value={evTitle}
+				list={isClassType(evType) ? 'cal-subject-list' : undefined}
+				placeholder={isClassType(evType) ? 'Subject / class name…' : 'Event title…'}
+				required
+			/>
+			{#if isClassType(evType)}
+				<datalist id="cal-subject-list">
+					{#each stats as st (st.name)}<option value={st.name}></option>{/each}
+				</datalist>
+			{/if}
+			{#if similarSubjects.length}
+				<div class="sub-hint">
+					<span>{similarSubjects[0].exact ? 'In Subject summary:' : 'Similar subject:'}</span>
+					{#each similarSubjects as sub (sub.name)}
+						<button
+							type="button"
+							class="sub-pill"
+							onclick={() => {
+								evTitle = sub.name;
+								evType = sub.kind;
+								evAllDay = false;
+							}}
+						>
+							{sub.name} <small>({sub.kind})</small>
+						</button>
+					{/each}
+				</div>
+			{/if}
 
 			<div class="cd-row">
 				<Clock size={14} />
@@ -1421,6 +1567,26 @@
 	</div>
 {/if}
 
+{#if dupPrompt}
+	<div class="rp-backdrop" role="presentation" onclick={() => (dupPrompt = null)}>
+		<div class="rp-modal" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="dup-title" onclick={(e) => e.stopPropagation()} onkeydown={(e) => e.key === 'Escape' && (dupPrompt = null)}>
+			<h3 id="dup-title">Duplicate event detected</h3>
+			<p class="dup-msg">
+				<strong>"{dupPrompt.title}"</strong> ({dupPrompt.time} on {fmtDMY(dupPrompt.day)}) already exists. Combine into one event?
+			</p>
+			<div class="rp-foot">
+				<button type="button" class="rp-discard" disabled={dupSaving} onclick={() => (dupPrompt = null)}>Cancel</button>
+				<div class="rp-actions">
+					<button type="button" class="rp-cont" disabled={dupSaving} onclick={() => resolveDup('keep')}>Keep both</button>
+					<button type="button" class="rp-save" disabled={dupSaving} onclick={() => resolveDup('combine')}>
+						{dupSaving ? 'Combining…' : 'Combine into one'}
+					</button>
+				</div>
+			</div>
+		</div>
+	</div>
+{/if}
+
 <style>
 	.layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 24px; align-items: stretch; }
 	.side { display: grid; min-width: 0; }
@@ -1431,6 +1597,31 @@
 	.side-title { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-base); font-weight: 650; }
 	.side-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding-right: 2px; }
 	.dl-empty { margin: 4px 0 0; font-size: var(--fs-xs); }
+	.dup-msg { margin: 0 0 16px; font-size: var(--fs-sm); color: var(--muted); line-height: 1.45; }
+	.dup-msg strong { color: var(--text); font-weight: 600; }
+	.sub-hint {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 5px;
+		font-size: 11px;
+		color: var(--muted);
+	}
+	.sub-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		min-height: 22px;
+		padding: 1px 7px;
+		border-radius: 999px;
+		background: var(--surface-2);
+		border: 1px solid var(--line-strong);
+		color: var(--text);
+		font-size: 11px;
+		font-weight: 550;
+	}
+	.sub-pill:hover { border-color: var(--accent); }
+	.sub-pill small { color: var(--muted); font-weight: 400; }
 	@media (max-width: 1200px) {
 		.layout { grid-template-columns: minmax(0, 1fr); }
 	}
